@@ -63,7 +63,7 @@ __global__ void weighted_sources(Graph g, unsigned first, Bits* distances, doubl
         if (threadIdx.x == 0) tail = 0;
         __syncthreads();
         // Coalesce long rows across a warp. A read-only snapshot from the
-        // previous round filters losing relaxations before issuing atomics.
+        // previous round in delta filters losing relaxations before issuing atomics.
         if constexpr (wide_rows) {
             for (unsigned v = threadIdx.x; v < g.n; v += blockDim.x)
                 delta[v] = __longlong_as_double(distance[v]);
@@ -93,6 +93,7 @@ __global__ void weighted_sources(Graph g, unsigned first, Bits* distances, doubl
     }
 
     for (unsigned v = threadIdx.x / lanes; v < g.n; v += blockDim.x / lanes) {
+        // Discard the distance snapshot before accumulating Brandes dependencies.
         if (wide_rows && lane == 0) delta[v] = 0.0;
         const double dv = __longlong_as_double(distance[v]);
         if (dv == CUDART_INF || v == source) continue;
@@ -218,7 +219,7 @@ std::vector<double> betweenness_weighted(const Csr& g) {
     }
     int failed;
     PAGANI_CUDA(cudaMemcpy(&failed, error.get(), sizeof(int), cudaMemcpyDeviceToHost));
-    if (failed) throw Error("weighted betweenness: edge lengths exceed the precision of the shortest-path distances");
+    if (failed) throw Error("weighted betweenness: a reachable node has no counted shortest path; check the range of edge lengths for distance rounding");
     PAGANI_CUDA(cudaMemcpy(result.data(), out.get(), n * sizeof(double), cudaMemcpyDeviceToHost));
     return result;
 }

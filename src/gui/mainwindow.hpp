@@ -43,6 +43,7 @@ private:
     pagani_gui::Settings settings() const;
     void applySettings(const pagani_gui::Settings& s);
     bool checkSettings(const pagani_gui::Settings& s);
+    QString seedFor(const pagani_gui::Settings& settings);
     void startNext();
     void finishRun(bool ok, const QString& message);
     void appendLog(const QString& text, const QString& color = QString());
@@ -67,6 +68,9 @@ private:
     // global
     QCheckBox* globalLp_;
     QCheckBox* globalCp_;
+    QCheckBox* globalLocalEfficiency_;
+    QCheckBox* normalizedLocalEfficiency_;
+    QCheckBox* scaleLocalEfficiencyWeights_;
     QComboBox* cpType_;
     QLabel* cpTypeLabel_;
     QCheckBox* gamma_;
@@ -75,8 +79,13 @@ private:
     QCheckBox* modularity_;
     QComboBox* modAlgorithm_;
     QLineEdit* randomNetworks_;
+    QCheckBox* assortativity_;
+    QCheckBox* richClub_;
+    QLabel* richClubRule_;
+    QLineEdit* richClubMax_;
     // nodal
     QCheckBox* nodalEff_;
+    QCheckBox* nodalLocalEfficiency_;
     QCheckBox* nodalCp_;
     QCheckBox* degree_;
     QCheckBox* betweenness_;
@@ -98,6 +107,8 @@ private:
     QProcess* process_ = nullptr;
     QVector<pagani_gui::Command> queue_;
     QProcessEnvironment env_;
+    QString seedSettings_;
+    QString randomSeed_;
     int current_ = -1;
     bool stopping_ = false;
 };

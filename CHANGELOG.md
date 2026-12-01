@@ -1,18 +1,28 @@
 # Changelog
 
-## Unreleased
+## 3.0.0-rc.1 — 2026-11-21
 
 - Added `LocalEfficiency` for unweighted and weighted CSR networks. It
   reports nodal and mean local efficiency, with optional normalization
   against degree-preserving random networks. The weighted version follows
   BCT `efficiency_wei(W, 2)`. It uses the stored weights by default and accepts
-  `--normalize-weights` to scale them by the network maximum.
+  `--normalize-weights` to scale them by the network maximum. Qt exposes the
+  mean, nodal and normalized outputs, with the same options in exported
+  scripts.
 
 - Added weighted betweenness to `exefiles_weighted` with `CUBC` for CPU and
   `CUBC_GPU` for CUDA. Both read weighted CSR networks and write unnormalized
   nodal betweenness to the existing `_bc.nm` format. The Qt GUI supports
   per-network automatic selection, manual CPU or GPU, and optional local
   calibration. Exported scripts use the same dispatch as interactive runs.
+
+- Added CPU `Assortativity` and `RichClub` for unweighted and weighted
+  networks, verified against MATLAB BCT. `RichClub` supports optional
+  normalization with PAGANI's shared degree-preserving random networks.
+  Both metrics are available in the Qt Global Metrics panel and saved scripts.
+
+- The GUI reuses the random-network seed for the same settings, records it in
+  an exported batch script, and restores it when that script is loaded.
 
 ## 2.3.0 — 2026-10-30
 

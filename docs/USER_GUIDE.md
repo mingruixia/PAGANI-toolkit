@@ -99,13 +99,38 @@ they are read from `<working directory>\unweighted` or `\weighted`)
 
 **Global Metrics** — characteristic path length Lp, clustering coefficient Cp
 (Onnela or Barrat for weighted networks), gamma, lambda, small-world sigma,
-modularity (Louvain, Newman on GPU, Newman on CPU) and the number of random
-networks used by gamma/lambda/sigma and the modularity of random networks.
+modularity (Louvain, Newman on GPU, Newman on CPU), assortativity, the
+rich-club coefficient and mean local efficiency.
+
+Select **Assortativity** for degree assortativity on unweighted networks or
+strength assortativity on weighted networks. **Rich-club coefficient** shows
+its membership rule for the selected network type. Unweighted clubs use
+degree > k, and weighted clubs use degree ≥ k. Leave **Max k** blank to
+use each network's largest degree, or enter a positive 32-bit integer.
+
+**Random networks** is shared with the other random-network metrics and accepts
+0–100,000. For rich club alone, 0 or blank produces the observed curve only.
+A positive count adds the random mean and normalized curve. Gamma, lambda
+and sigma require a positive count. On existing CSR networks, either of the
+two new global metrics can run without a mask. Exported scripts retain
+the selected metrics, network type, random count and Max k.
 
 **Nodal Metrics** — nodal efficiency, nodal clustering coefficient, degree
 (strength for weighted networks), betweenness (weighted or unweighted), eigenvector
 centrality and participation coefficient. Nodal metrics are written as `.nm`
 files and converted to NIfTI images with the mask.
+
+For local efficiency, select **Mean local efficiency** in **Global Metrics**
+to write `_leff.txt`, **Local efficiency** in **Nodal Metrics** to write
+`_leff.nm` and `_leff.nii`, or **Normalize local efficiency to random networks**
+to write `_leff_norm.txt`. The three selections are independent. Normalization
+divides the observed global mean by the mean over the random networks.
+Set the shared **Random networks** field to 1–100,000 to enable this comparison.
+When the mean and normalization are both selected, the text file also stores
+the means of the individual random networks. In weighted mode,
+**Scale local efficiency weights by maximum** opts into division by the
+network's largest weight. The default retains the original weights.
+Saved scripts retain these choices and the random-network count.
 
 Options that need other results are enabled automatically (e.g. sigma enables
 gamma and lambda, participation enables modularity); hovering over an option
@@ -179,6 +204,8 @@ sparsity thresholds).
 | `Cp` (weighted) | `dir n_random [type] flags` — type `1` Barrat, `2` Onnela (default) | as above |
 | `LocalEfficiency` (unweighted) | `dir n_random flags` with `g` for mean, `n` for nodal, and `r` for random-network normalization | `_leff.txt`, `_leff.nm`, `_leff_norm.txt` |
 | `LocalEfficiency` (weighted) | `dir n_random flags [--normalize-weights]`, with the same output flags | as above |
+| `Assortativity` (unweighted or weighted) | `dir` | `_assort.txt` (one coefficient) |
+| `RichClub` (unweighted or weighted) | `dir n_random [k_max]` | `_richclub.txt` (k, observed coefficient, random mean, normalized coefficient, club size) |
 | `SmallWorldProperty` | `dir` (after Lp with `l` and Cp with `k`) | `_smallWorld.txt` (sigma = gamma / lambda) |
 | `Louvain_Modularity`, `Newman_Modularity_CPU`, `CUmodularity` / `CUModularity` (GPU Newman) | `dir [n_random]` | `_modu.nm` (module of each node: 1…M, 0 = isolated), `_modu.txt` (Q and number of modules of the network and of each random network) |
 | `PC_CPU` | `dir` (after a modularity tool) | `_pc.nm`, `_pc_normalized.nm` |
@@ -241,10 +268,8 @@ Definitions
   equal paths. See the [MATLAB BCT reference](https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/betweenness_wei.m).
 - For weighted betweenness the GUI offers Auto, CPU, GPU and an explicit
   calibration run. Auto processes each CSR once, after network construction.
-  On the measured Windows 3970X / RTX 3080 Ti system (driver 621.14, 32 CPU
-  threads), it prefers CUDA for 19,574 nodes at the measured 0.50% and 1.00%
-  densities when isolate counts match the benchmark range. Other profiles
-  default to CPU until calibrated. Default threads honors PAGANI_THREADS or
+  Auto uses the matching local calibration and defaults to CPU until calibrated.
+  Default threads honors PAGANI_THREADS or
   uses at most 32 threads. The GUI log gives the backend and reason per file.
 - Calibration runs both algorithms on each selected network, checks numerical
   agreement and writes one result. It saves a local preference by processor,
@@ -258,6 +283,24 @@ Definitions
   GPU. The CPU and GPU commands write the same output names. Use separate
   output directories to retain both results. The GPU log reports the peak
   size in bytes of the algorithm's simultaneously allocated CUDA buffers.
+- `Assortativity` follows MATLAB BCT with flag 0. Endpoints are scored by
+  degree in the unweighted executable and by strength in the weighted
+  executable. Each undirected edge contributes equally. An edgeless graph
+  or constant endpoint scores give `nan`.
+- `RichClub` writes one row for each integer k from 1 through `k_max`, which
+  defaults to the largest degree. An edgeless graph gives a header-only file
+  at the default. The unweighted BCT curve selects degree > k and reports
+  induced edge density. The weighted BCT curve selects degree ≥ k and divides
+  the total internal edge weight by the sum of the strongest E weights in
+  the whole network, where E is the number of internal edges. The unweighted
+  coefficient is `nan` for clubs smaller than two nodes. The weighted
+  coefficient is `nan` when no nodes are excluded or no edges remain.
+- Set `n_random` to 0 for the observed rich-club curve alone. Otherwise,
+  `RichClub` computes the ratio to the mean of the finite random coefficients
+  at each threshold. The normalized value is `nan` for a missing or zero
+  random mean. The null model preserves node degrees and the edge-weight
+  distribution using the same `PAGANI_SEED` as the existing network metrics.
+  See the [M10 MATLAB BCT validation](M10_BCT_VALIDATION.md).
 - Eigenvector centrality is the leading eigenvector, non-negative, with unit
   length.
 - Participation coefficient PC = 1 − Σ_m (k_im / k_i)²; the normalised value is
@@ -320,7 +363,7 @@ fid = fopen('sub01_..._deg.nm'); n = fread(fid, 1, 'int32'); v = fread(fid, n, '
 
 | variable | effect |
 |---|---|
-| `PAGANI_SEED` | seed for random networks and Louvain (reproducible results, independent of the number of threads). With the same seed, the Lp, Cp and modularity tools use the same random networks for a network; the GUI sets a new seed for each run and writes it into saved scripts |
+| `PAGANI_SEED` | seed for random networks and Louvain (reproducible results, independent of the number of threads). With the same seed, the Lp, Cp and modularity tools use the same random networks for a network; the GUI reuses the seed for the same settings during the session, writes it into exported scripts, and restores it when a script is loaded |
 | `PAGANI_THREADS` | maximum number of CPU threads |
 | `PAGANI_GPU` | index of the GPU to use (default 0) |
 | `PAGANI_BLOCK` | block size of the correlation tools (multiple of 96, default 4032) |

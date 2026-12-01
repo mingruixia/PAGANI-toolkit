@@ -21,7 +21,7 @@ def test_calibrate_and_reuse(tmp_path):
     assert "reason=local calibration" in log
     assert log.count("calculating betweenness for") == 1
     assert (tmp_path / "a_bc.nm").read_bytes() == before
-    assert "reason=local calibration" not in ref.run(
+    assert "backend=cpu reason=uncalibrated profile" in ref.run(
         "CUBC_GPU", True, tmp_path, "--backend", "auto", "--threads", "1", env=env).stdout
 
 

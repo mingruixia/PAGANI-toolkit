@@ -101,7 +101,7 @@ def test_large_path_multiplicity_remains_finite(tmp_path):
         ([[0, np.nan], [np.nan, 0]], True, "positive finite edge weights"),
         ([[0, 1], [0, 0]], True, "not symmetric"),
         ([[0, 1], [0.5, 0]], True, "weights are not symmetric"),
-        ([[0, 1e-30, 0], [1e-30, 0, 1], [0, 1, 0]], True, "exceed the precision"),
+        ([[0, 1e-30, 0], [1e-30, 0, 1], [0, 1, 0]], True, "a reachable node has no counted shortest path"),
     ],
 )
 def test_weighted_input_failures(tmp_path, matrix, weighted, message):

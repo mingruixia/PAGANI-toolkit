@@ -70,7 +70,7 @@ struct SourceSearch {
         log_paths[source] = 0.0;
         for (const auto node : order) {
             if (log_paths[node] == -infinity)
-                throw Error("weighted betweenness: edge lengths exceed the precision of the shortest-path distances");
+                throw Error("weighted betweenness: a reachable node has no counted shortest path; check the range of edge lengths for distance rounding");
             for (auto pos = g.R[node]; pos < g.R[node + 1]; ++pos) {
                 const auto neighbour = g.C[pos];
                 if (shortest_arc(distance[node], lengths[pos], distance[neighbour]))

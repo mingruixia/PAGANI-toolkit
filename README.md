@@ -20,6 +20,9 @@ series as edges, and computes global and nodal network metrics:
   betweenness, eigenvector centrality, participation coefficient — written as
   NIfTI images.
 
+Version 3.0 adds nodal and mean local efficiency, weighted betweenness
+with CPU and CUDA backends, assortativity and rich-club analysis.
+
 A Qt GUI runs the whole pipeline; every step is also a command-line program for
 scripts and servers.
 

@@ -70,6 +70,25 @@ std::vector<double> betweenness_weighted(const Csr& g);
 // Validate symmetric positive weights and return FP64 reciprocal edge lengths.
 std::vector<double> weighted_betweenness_lengths(const Csr& g);
 
+// Newman assortativity (BCT flag 0), using degrees or strengths as endpoints.
+// All undirected edges contribute equally. Requires a validated symmetric CSR.
+double assortativity(const Csr& g, bool weighted);
+
+// BCT rich_club_bu uses degree > k; rich_club_wu uses degree >= k.
+// The constructor prepares thresholds and weight ranks for a validated graph.
+// Reuse it for that graph or a rewire preserving its degrees and weight multiset.
+class RichClub {
+public:
+    RichClub(const Csr& g, bool weighted, std::uint32_t max_level);
+    std::vector<double> coefficients(const Csr& g) const;
+    const std::vector<std::uint32_t>& club_sizes() const { return club_sizes_; }
+private:
+    bool weighted_;
+    std::vector<std::uint32_t> last_level_;
+    std::vector<std::uint32_t> club_sizes_;
+    std::vector<double> strongest_weight_;
+};
+
 // ----------------------------------------------------- eigenvector centrality
 // Leading eigenvector (unit L2 norm, non-negative) and eigenvalue.
 struct EigenResult {

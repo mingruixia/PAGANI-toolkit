@@ -17,6 +17,7 @@ using namespace pagani;
 
 int main(int argc, char** argv) {
 #ifdef PAGANI_CPU_BACKEND
+    // Retain the historical CPU executable name used by existing batch scripts.
     constexpr const char* name = "CUBC";
     std::string mode = "cpu";
 #else
@@ -26,7 +27,9 @@ int main(int argc, char** argv) {
     return run_tool(name, argc, argv, [&](int argc, char** argv) {
         if (argc != 2) {
             if (!kWeighted || (argc != 4 && argc != 6) || std::string(argv[2]) != "--backend")
-                throw UsageError(std::string(name) + " dir_for_csr [--backend auto|cpu|gpu|calibrate [--threads N]]");
+                throw UsageError(std::string(name) + " dir_for_csr" +
+                    (kWeighted ? " [--backend auto|cpu|gpu|calibrate [--threads N]]"
+                                 "\n--threads 0 uses PAGANI_THREADS when set, otherwise up to 32 hardware threads." : ""));
             mode = argv[3];
             if (mode != "auto" && mode != "cpu" && mode != "gpu" && mode != "calibrate")
                 throw UsageError("invalid weighted BC backend");

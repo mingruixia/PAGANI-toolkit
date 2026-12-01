@@ -60,14 +60,21 @@ QString Settings::toJson() const {
     o["saveCorMatrix"] = saveCorMatrix;
     o["globalLp"] = globalLp;
     o["globalCp"] = globalCp;
+    o["scaleLocalEfficiencyWeights"] = scaleLocalEfficiencyWeights;
+    o["normalizedLocalEfficiency"] = normalizedLocalEfficiency;
+    o["globalLocalEfficiency"] = globalLocalEfficiency;
     o["gamma"] = gamma;
     o["lambda"] = lambda;
     o["sigma"] = sigma;
     o["modularity"] = modularity;
+    o["assortativity"] = assortativity;
+    o["richClub"] = richClub;
+    o["richClubMax"] = richClubMax;
     o["modularityAlgorithm"] = modularityAlgorithm;
     o["cpType"] = cpType;
     o["randomNetworks"] = randomNetworks;
     o["nodalEfficiency"] = nodalEfficiency;
+    o["nodalLocalEfficiency"] = nodalLocalEfficiency;
     o["betweenness"] = betweenness;
     o["bcBackend"] = bcBackend;
     o["bcThreads"] = bcThreads;
@@ -97,14 +104,21 @@ bool Settings::fromJson(const QString& json, Settings& s) {
     t.saveCorMatrix = o["saveCorMatrix"].toBool();
     t.globalLp = o["globalLp"].toBool();
     t.globalCp = o["globalCp"].toBool();
+    t.scaleLocalEfficiencyWeights = o["scaleLocalEfficiencyWeights"].toBool();
+    t.normalizedLocalEfficiency = o["normalizedLocalEfficiency"].toBool();
+    t.globalLocalEfficiency = o["globalLocalEfficiency"].toBool();
     t.gamma = o["gamma"].toBool();
     t.lambda = o["lambda"].toBool();
     t.sigma = o["sigma"].toBool();
     t.modularity = o["modularity"].toBool();
+    t.assortativity = o["assortativity"].toBool();
+    t.richClub = o["richClub"].toBool();
+    t.richClubMax = o["richClubMax"].toString();
     t.modularityAlgorithm = o["modularityAlgorithm"].toInt();
     t.cpType = o["cpType"].toInt(2);
     t.randomNetworks = o["randomNetworks"].toString(t.randomNetworks);
     t.nodalEfficiency = o["nodalEfficiency"].toBool();
+    t.nodalLocalEfficiency = o["nodalLocalEfficiency"].toBool();
     t.betweenness = o["betweenness"].toBool();
     t.bcBackend = o["bcBackend"].toString("auto");
     t.bcThreads = o["bcThreads"].toInt();
@@ -131,11 +145,18 @@ QString networkDirectory(const Settings& s) {
 
 // -------------------------------------------------------------- validation
 static bool anyNodal(const Settings& s) {
-    return s.nodalEfficiency || s.betweenness || s.nodalCp || s.degree || s.eigenvector || s.participation ||
-           s.modularity;
+    return s.nodalEfficiency || s.nodalLocalEfficiency || s.betweenness || s.nodalCp || s.degree ||
+           s.eigenvector || s.participation || s.modularity;
 }
 
-static bool needsRandom(const Settings& s) { return s.gamma || s.lambda || s.sigma; }
+static bool needsRandom(const Settings& s) {
+    return s.gamma || s.lambda || s.sigma || s.normalizedLocalEfficiency;
+}
+
+static bool anyMetric(const Settings& s) {
+    return s.globalLp || s.globalCp || s.globalLocalEfficiency || s.assortativity || s.richClub ||
+           needsRandom(s) || anyNodal(s);
+}
 
 QStringList validate(const Settings& s) {
     QStringList e;
@@ -160,24 +181,34 @@ QStringList validate(const Settings& s) {
             if (s.sparsityThreshold && !(t > 0.0 && t <= 100.0)) e << "Sparsity thresholds are percentages in (0, 100]: " + x;
         }
     } else if (!s.workingDir.isEmpty() && QFileInfo(s.workingDir).isDir() && !QFileInfo(networkDirectory(s)).isDir() &&
-               (s.globalLp || s.globalCp || needsRandom(s) || anyNodal(s))) {
+               anyMetric(s)) {
         e << "Network folder " + networkDirectory(s) + " does not exist. Enable \"Network Construction\" first.";
     }
-    if (needsRandom(s)) {
+    if (needsRandom(s) || s.modularity || s.richClub) {
+        const QString count = s.randomNetworks.trimmed();
+        bool ok = true;
+        const int n = count.isEmpty() ? 0 : count.toInt(&ok);
+        if (!ok || n < 0 || n > kMaxRandomNetworks)
+            e << QString("Random networks must be a whole number between 0 and %1.").arg(kMaxRandomNetworks);
+        else if (n == 0) {
+            if (s.gamma || s.lambda || s.sigma)
+                e << "Gamma, lambda and small-world sigma need at least 1 random network.";
+            if (s.normalizedLocalEfficiency)
+                e << "Local efficiency normalization needs at least 1 random network.";
+        }
+    }
+    if (s.richClub && !s.richClubMax.trimmed().isEmpty()) {
         bool ok = false;
-        int n = s.randomNetworks.toInt(&ok);
-        if (!ok || n < 1) e << "Gamma, lambda and small-world sigma need at least 1 random network.";
-    } else if (s.modularity && !s.randomNetworks.trimmed().isEmpty()) {
-        bool ok = false;
-        int n = s.randomNetworks.toInt(&ok);
-        if (!ok || n < 0) e << "Number of random networks must be a non-negative integer.";
+        const int k = s.richClubMax.toInt(&ok);
+        if (!ok || k < 1)
+            e << "Rich-club Max k must be a positive 32-bit integer or blank for Auto.";
     }
     if (s.sigma && !(s.gamma && s.lambda)) e << "Small-world sigma requires gamma and lambda.";
     if (s.participation && !s.modularity) e << "Participation coefficient requires Modularity.";
     if (s.betweenness && s.weighted &&
         (!QStringList{"auto", "cpu", "gpu", "calibrate"}.contains(s.bcBackend) || s.bcThreads < 0 || s.bcThreads > 1024))
         e << "Invalid weighted betweenness backend or CPU thread count.";
-    if (!s.construct && !s.globalLp && !s.globalCp && !needsRandom(s) && !anyNodal(s))
+    if (!s.construct && !anyMetric(s))
         e << "Nothing to do: select at least one step.";
     return e;
 }
@@ -225,12 +256,29 @@ QVector<Command> buildCommands(const Settings& s, const QString& appDir) {
         c.args << f;
         cmds << c;
     }
+    if (s.globalLocalEfficiency || s.nodalLocalEfficiency || s.normalizedLocalEfficiency) {
+        QString flags;
+        if (s.globalLocalEfficiency) flags += 'g';
+        if (s.nodalLocalEfficiency) flags += 'n';
+        if (s.normalizedLocalEfficiency) flags += 'r';
+        QStringList args{net, s.normalizedLocalEfficiency ? nrand : "0", flags};
+        if (w && s.scaleLocalEfficiencyWeights) args << "--normalize-weights";
+        cmds << Command{"Local efficiency", toolPath(appDir, w, "LocalEfficiency"), args};
+    }
     if (s.sigma) cmds << Command{"Small-world property", toolPath(appDir, w, "SmallWorldProperty"), {net}};
     if (s.modularity) {
         QString exe = "Louvain_Modularity";
         if (s.modularityAlgorithm == 1) exe = w ? "CUModularity" : "CUmodularity";
         else if (s.modularityAlgorithm == 2) exe = "Newman_Modularity_CPU";
         cmds << Command{"Modularity", toolPath(appDir, w, exe), {net, nrand}};
+    }
+    if (s.assortativity)
+        cmds << Command{"Assortativity", toolPath(appDir, w, "Assortativity"), {net}};
+    if (s.richClub) {
+        QStringList args{net, nrand};
+        const QString maxLevel = s.richClubMax.trimmed();
+        if (!maxLevel.isEmpty()) args << maxLevel;
+        cmds << Command{"Rich-club coefficient", toolPath(appDir, w, "RichClub"), args};
     }
     if (s.participation) cmds << Command{"Participation coefficient", toolPath(appDir, w, "PC_CPU"), {net}};
     if (s.degree) cmds << Command{"Degree centrality", toolPath(appDir, w, "Degree"), {net}};
@@ -252,9 +300,7 @@ QVector<Command> buildCommands(const Settings& s, const QString& appDir) {
 }
 
 bool usesRandomNetworks(const Settings& s) {
-    const QString n = s.randomNetworks.trimmed();
-    const bool some = !n.isEmpty() && n != "0";
-    return some && (s.lambda || s.gamma || s.sigma || s.modularity);
+    return s.randomNetworks.toInt() > 0 && (needsRandom(s) || s.modularity || s.richClub);
 }
 
 QString newRandomSeed() {
@@ -264,10 +310,10 @@ QString newRandomSeed() {
 QString buildScript(const Settings& s, const QString& appDir, const QString& seed) {
     QString out;
     out += "@echo off\r\n";
-    out += "rem PAGANI Toolkit 2.1 analysis script (generated by the PAGANI GUI)\r\n";
+    out += "rem PAGANI Toolkit analysis script (generated by the PAGANI GUI)\r\n";
     out += kSettingsTag + s.toJson() + "\r\n";
     if (!seed.isEmpty() && usesRandomNetworks(s)) {
-        out += "rem one seed for all tools: lambda, gamma, sigma and Q use the same random networks\r\n";
+        out += "rem one seed for all tools that analyse random networks\r\n";
         out += "setlocal\r\n";
         out += "if not defined PAGANI_SEED set \"PAGANI_SEED=" + seed + "\"\r\n";
     }
@@ -333,6 +379,8 @@ bool parseScript(const QString& text, Settings& out, QString* message) {
         const QString line = raw.trimmed();
         if (line.isEmpty() || line.startsWith("rem", Qt::CaseInsensitive) || line.startsWith("@") ||
             line.startsWith("::") || line.startsWith("if errorlevel") || line.startsWith("goto") ||
+            line.compare("setlocal", Qt::CaseInsensitive) == 0 ||
+            line.startsWith("if not defined PAGANI_SEED set ", Qt::CaseInsensitive) ||
             line.startsWith(":") || line.startsWith("exit") || line.startsWith("pause", Qt::CaseInsensitive))
             continue;
         QStringList t = splitCommandLine(line);
@@ -388,6 +436,15 @@ bool parseScript(const QString& text, Settings& out, QString* message) {
             s.nodalCp |= f.contains('n');
             s.gamma |= f.contains('k');
             if (a[1] != "0") s.randomNetworks = a[1];
+        } else if (name == "localefficiency" && (a.size() == 3 ||
+                   (a.size() == 4 && a[3] == "--normalize-weights"))) {
+            if (s.workingDir.isEmpty()) s.workingDir = stripNetworkFolder(a[0]);
+            const QString f = flags(2);
+            s.globalLocalEfficiency |= f.contains('g');
+            s.nodalLocalEfficiency |= f.contains('n');
+            s.normalizedLocalEfficiency |= f.contains('r');
+            s.scaleLocalEfficiencyWeights |= a.size() == 4;
+            if (f.contains('r')) s.randomNetworks = a[1];
         } else if (name == "smallworldproperty") {
             s.sigma = true;
         } else if ((name == "louvain_modularity" || name == "cumodularity" || name == "newman_modularity_gpu" ||
@@ -396,6 +453,14 @@ bool parseScript(const QString& text, Settings& out, QString* message) {
             s.modularity = true;
             s.modularityAlgorithm = name == "louvain_modularity" ? 0 : (name == "newman_modularity_cpu" ? 2 : 1);
             if (a.size() > 1 && a[1] != "0" && s.randomNetworks.isEmpty()) s.randomNetworks = a[1];
+        } else if (name == "assortativity" && a.size() == 1) {
+            s.assortativity = true;
+            if (s.workingDir.isEmpty()) s.workingDir = stripNetworkFolder(a[0]);
+        } else if (name == "richclub" && (a.size() == 2 || a.size() == 3)) {
+            s.richClub = true;
+            if (s.workingDir.isEmpty()) s.workingDir = stripNetworkFolder(a[0]);
+            s.randomNetworks = a[1];
+            s.richClubMax = a.value(2);
         } else if (name == "pc_cpu") {
             s.participation = true;
         } else if (name == "degree") {

@@ -1,0 +1,511 @@
+{
+  "sources": {
+    "assortativity_bin": {
+      "url": "https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/assortativity_bin.m",
+      "sha256": "be9ae98f18d1a478c0fcf064af163a706b78aa0f744302d32e2458fa62d8d6ea"
+    },
+    "assortativity_wei": {
+      "url": "https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/assortativity_wei.m",
+      "sha256": "a5b289413c7c2e329510a5fd078d1feaa1f0ed756f52900f1a794d098f5b9334"
+    },
+    "degrees_und": {
+      "url": "https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/degrees_und.m",
+      "sha256": "c43b0aed271a26f574ea70a4d8bfd59e204e2ff34a8030966ac72ac4e433260b"
+    },
+    "rich_club_bu": {
+      "url": "https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/rich_club_bu.m",
+      "sha256": "23a01ae4164094721ce73025582797e6e25855f83708a677c8d5940689ace59c"
+    },
+    "rich_club_wu": {
+      "url": "https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/rich_club_wu.m",
+      "sha256": "427294598188d97899e3c5a1d03fc7271e87f72b4e8a3ad0e7c67b91c59dc648"
+    },
+    "strengths_und": {
+      "url": "https://raw.githubusercontent.com/brainlife/BCT/9465343d33bfdfd22fd0a6f0c10235f544f0e427/BCT/2019_03_03_BCT/strengths_und.m",
+      "sha256": "6e34d6de977c21497b3d1d9d89bb1c682aaa272f47eeb9cd904e97dd160a9565"
+    }
+  },
+  "cases": [
+    {
+      "name": "weighted_path",
+      "nodes": 4,
+      "edges": [
+        [
+          0,
+          1,
+          0.25
+        ],
+        [
+          1,
+          2,
+          0.5
+        ],
+        [
+          2,
+          3,
+          1
+        ]
+      ],
+      "assort_bin": -0.500000000000003,
+      "assort_wei": 0.0973451327433623,
+      "rich_bin": [
+        1,
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        2,
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        null,
+        0.5,
+        null,
+        null
+      ],
+      "club_wei": [
+        4,
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "hub_and_periphery",
+      "nodes": 8,
+      "edges": [
+        [
+          0,
+          1,
+          0.375
+        ],
+        [
+          0,
+          2,
+          0.8125
+        ],
+        [
+          0,
+          3,
+          0.25
+        ],
+        [
+          0,
+          4,
+          0.75
+        ],
+        [
+          1,
+          2,
+          0.75
+        ],
+        [
+          1,
+          5,
+          1
+        ],
+        [
+          2,
+          3,
+          0.625
+        ],
+        [
+          3,
+          4,
+          0.0625
+        ],
+        [
+          4,
+          6,
+          0.4375
+        ]
+      ],
+      "assort_bin": 0,
+      "assort_wei": 0.08486623449274468,
+      "rich_bin": [
+        0.7,
+        0.7,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        5,
+        5,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        1,
+        0.7631578947368421,
+        0.7631578947368421,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_wei": [
+        7,
+        5,
+        5,
+        1,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "separate_cliques_and_isolate",
+      "nodes": 8,
+      "edges": [
+        [
+          0,
+          1,
+          0.5
+        ],
+        [
+          0,
+          2,
+          0.5
+        ],
+        [
+          0,
+          3,
+          0.5
+        ],
+        [
+          1,
+          2,
+          0.5
+        ],
+        [
+          1,
+          3,
+          0.5
+        ],
+        [
+          2,
+          3,
+          0.5
+        ],
+        [
+          4,
+          5,
+          0.25
+        ],
+        [
+          4,
+          6,
+          0.25
+        ],
+        [
+          5,
+          6,
+          0.25
+        ]
+      ],
+      "assort_bin": 1,
+      "assort_wei": 1,
+      "rich_bin": [
+        0.42857142857142855,
+        1,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        7,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        1,
+        1,
+        1,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_wei": [
+        7,
+        7,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "unconnected_hubs_and_isolate",
+      "nodes": 8,
+      "edges": [
+        [
+          0,
+          2,
+          0.5
+        ],
+        [
+          0,
+          3,
+          0.5
+        ],
+        [
+          0,
+          4,
+          1
+        ],
+        [
+          1,
+          5,
+          0.5
+        ],
+        [
+          1,
+          6,
+          0.75
+        ]
+      ],
+      "assort_bin": -0.8421052631578951,
+      "assort_wei": -0.738382099827884,
+      "rich_bin": [
+        0,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        1,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_wei": [
+        7,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "regular_equal_weights",
+      "nodes": 4,
+      "edges": [
+        [
+          0,
+          1,
+          0.5
+        ],
+        [
+          1,
+          2,
+          0.5
+        ],
+        [
+          2,
+          3,
+          0.5
+        ],
+        [
+          0,
+          3,
+          0.5
+        ]
+      ],
+      "assort_bin": null,
+      "assort_wei": null,
+      "rich_bin": [
+        0.6666666666666666,
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        4,
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_wei": [
+        4,
+        4,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "regular_unequal_weights",
+      "nodes": 5,
+      "edges": [
+        [
+          0,
+          1,
+          0.2
+        ],
+        [
+          1,
+          2,
+          0.4
+        ],
+        [
+          2,
+          3,
+          0.6
+        ],
+        [
+          3,
+          4,
+          0.7
+        ],
+        [
+          0,
+          4,
+          0.875
+        ]
+      ],
+      "assort_bin": null,
+      "assort_wei": 0.237993336676702,
+      "rich_bin": [
+        0.5,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        5,
+        0,
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "club_wei": [
+        5,
+        5,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "single_edge_with_isolate",
+      "nodes": 3,
+      "edges": [
+        [
+          0,
+          1,
+          1
+        ]
+      ],
+      "assort_bin": null,
+      "assort_wei": null,
+      "rich_bin": [
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        1,
+        null,
+        null
+      ],
+      "club_wei": [
+        2,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "edgeless",
+      "nodes": 3,
+      "edges": [],
+      "assort_bin": null,
+      "assort_wei": null,
+      "rich_bin": [
+        null,
+        null,
+        null
+      ],
+      "club_bin": [
+        0,
+        0,
+        0
+      ],
+      "rich_wei": [
+        null,
+        null,
+        null
+      ],
+      "club_wei": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "matlab_release": "2026a",
+  "input_precision": "double of float32 CSR weights, symmetric and diagonal zero"
+}

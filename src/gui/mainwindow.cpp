@@ -1,6 +1,9 @@
 #include "mainwindow.hpp"
 
+#include <QRegularExpression>
+
 #include <algorithm>
+#include <limits>
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -178,18 +181,53 @@ void MainWindow::buildUi() {
     modAlgorithm_ = new QComboBox;
     modAlgorithm_->addItems({"Louvain", "Newman (GPU)", "Newman (CPU)"});
     randomNetworks_ = new QLineEdit("10");
-    randomNetworks_->setValidator(new QIntValidator(0, 100000, this));
+    randomNetworks_->setObjectName("randomNetworks");
+    randomNetworks_->setValidator(new QIntValidator(0, pagani_gui::kMaxRandomNetworks, this));
     randomNetworks_->setMaximumWidth(80);
-    randomNetworks_->setToolTip(tip("Number of degree-preserving random networks (Maslov &amp; Sneppen) used for "
-                                    "gamma, lambda, sigma and the modularity of random networks."));
+    randomNetworks_->setToolTip(tip("Shared degree-preserving random networks for gamma, lambda, sigma, modularity, "
+                                    "rich club and normalized local efficiency. Normalized local efficiency needs at least one."));
+    assortativity_ = new QCheckBox("Assortativity");
+    assortativity_->setObjectName("assortativity");
+    richClub_ = new QCheckBox("Rich-club coefficient");
+    richClub_->setObjectName("richClub");
+    richClubRule_ = new QLabel;
+    richClubRule_->setObjectName("richClubRule");
+    richClubRule_->setTextFormat(Qt::PlainText);
+    richClubMax_ = new QLineEdit;
+    richClubMax_->setObjectName("richClubMax");
+    richClubMax_->setPlaceholderText("Auto");
+    richClubMax_->setMaximumWidth(100);
+    richClubMax_->setValidator(new QIntValidator(1, std::numeric_limits<int>::max(), this));
+    richClubMax_->setToolTip("Leave blank to use each network's maximum degree.");
+    auto* maxLabel = new QLabel("Max k");
+    maxLabel->setBuddy(richClubMax_);
     gGrid->addWidget(row({globalLp_, globalCp_, cpTypeLabel_, cpType_}), 0, 0);
     gGrid->addWidget(row({gamma_, lambda_, sigma_}), 1, 0);
     gGrid->addWidget(row({modularity_, modAlgorithm_, new QLabel("   Random networks"), randomNetworks_}), 2, 0);
+    gGrid->addWidget(row({assortativity_, richClub_}), 3, 0);
+    gGrid->addWidget(row({richClubRule_, maxLabel, richClubMax_}), 4, 0);
+    globalLocalEfficiency_ = new QCheckBox("Mean local efficiency");
+    globalLocalEfficiency_->setObjectName("globalLocalEfficiency");
+    globalLocalEfficiency_->setToolTip("Mean over all nodes. Writes *_leff.txt.");
+    normalizedLocalEfficiency_ = new QCheckBox("Normalize local efficiency to random networks");
+    normalizedLocalEfficiency_->setObjectName("normalizedLocalEfficiency");
+    normalizedLocalEfficiency_->setToolTip("Divides the observed mean by the mean across degree-preserving random "
+                                         "networks. Writes *_leff_norm.txt.");
+    scaleLocalEfficiencyWeights_ = new QCheckBox("Scale local efficiency weights by maximum");
+    scaleLocalEfficiencyWeights_->setObjectName("scaleLocalEfficiencyWeights");
+    scaleLocalEfficiencyWeights_->setToolTip("Divides all edge weights by the network maximum before evaluating "
+                                            "weighted local efficiency.");
+    gGrid->addWidget(globalLocalEfficiency_, 5, 0);
+    gGrid->addWidget(normalizedLocalEfficiency_, 6, 0);
+    gGrid->addWidget(scaleLocalEfficiencyWeights_, 7, 0);
 
     // --------------------------------------------------------- nodal metrics
     auto* nodalBox = new QGroupBox("Nodal Metrics (converted to NIfTI images with the mask)");
     auto* nGrid = new QGridLayout(nodalBox);
     nodalEff_ = new QCheckBox("Nodal efficiency");
+    nodalLocalEfficiency_ = new QCheckBox("Local efficiency");
+    nodalLocalEfficiency_->setObjectName("nodalLocalEfficiency");
+    nodalLocalEfficiency_->setToolTip("Local efficiency of each node's neighbourhood. Writes *_leff.nm and *_leff.nii.");
     nodalCp_ = new QCheckBox("Clustering coefficient");
     degree_ = new QCheckBox("Degree centrality");
     degree_->setToolTip(tip("Unweighted: number of edges. Weighted: nodal strength."));
@@ -217,6 +255,7 @@ void MainWindow::buildUi() {
     nGrid->addWidget(row({bcBackend_, bcThreads_}), 2, 0, 1, 2);
     nGrid->addWidget(eigenvector_, 1, 1);
     nGrid->addWidget(participation_, 1, 2);
+    nGrid->addWidget(nodalLocalEfficiency_, 2, 2);
 
     // ------------------------------------------------------------- actions
     scriptPath_ = new QLineEdit;
@@ -294,7 +333,8 @@ void MainWindow::buildUi() {
 
     // dependencies between options
     for (QCheckBox* c : {group_, saveCormat_, globalLp_, globalCp_, gamma_, lambda_, sigma_, modularity_, nodalEff_,
-                         nodalCp_, degree_, betweenness_, eigenvector_, participation_})
+                         nodalCp_, degree_, betweenness_, eigenvector_, participation_, richClub_,
+                         globalLocalEfficiency_, nodalLocalEfficiency_, normalizedLocalEfficiency_})
         connect(c, &QCheckBox::toggled, this, &MainWindow::updateEnabledState);
     connect(construct_, &QGroupBox::toggled, this, &MainWindow::updateEnabledState);
     connect(standard_, &QRadioButton::toggled, this, &MainWindow::updateEnabledState);
@@ -325,7 +365,19 @@ void MainWindow::updateEnabledState() {
     bcBackend_->setEnabled(betweenness_->isChecked());
     bcThreads_->setEnabled(betweenness_->isChecked());
     betweenness_->setToolTip(tip("Brandes' betweenness centrality; output *_bc.nm"));
-    const bool needRandom = gamma_->isChecked() || lambda_->isChecked() || sigma_->isChecked() || modularity_->isChecked();
+    assortativity_->setToolTip(weighted ? "Strength assortativity. Output: *_assort.txt"
+                                        : "Degree assortativity. Output: *_assort.txt");
+    richClubRule_->setText(weighted ? QStringLiteral("Nodes with degree ≥ k")
+                                    : QStringLiteral("Nodes with degree > k"));
+    richClub_->setToolTip(richClubRule_->text() + ". Output: *_richclub.txt");
+    richClubMax_->setEnabled(richClub_->isChecked());
+    const bool local = globalLocalEfficiency_->isChecked() || nodalLocalEfficiency_->isChecked() ||
+                       normalizedLocalEfficiency_->isChecked();
+    scaleLocalEfficiencyWeights_->setVisible(weighted);
+    scaleLocalEfficiencyWeights_->setEnabled(weighted && local);
+    const bool needRandom = gamma_->isChecked() || lambda_->isChecked() || sigma_->isChecked() ||
+                            modularity_->isChecked() || richClub_->isChecked() ||
+                            normalizedLocalEfficiency_->isChecked();
     randomNetworks_->setEnabled(needRandom);
 }
 
@@ -344,14 +396,21 @@ Settings MainWindow::settings() const {
     s.saveCorMatrix = saveCormat_->isChecked() && !s.highResolution;
     s.globalLp = globalLp_->isChecked();
     s.globalCp = globalCp_->isChecked();
+    s.scaleLocalEfficiencyWeights = scaleLocalEfficiencyWeights_->isChecked();
+    s.normalizedLocalEfficiency = normalizedLocalEfficiency_->isChecked();
+    s.globalLocalEfficiency = globalLocalEfficiency_->isChecked();
     s.gamma = gamma_->isChecked();
     s.lambda = lambda_->isChecked();
     s.sigma = sigma_->isChecked();
     s.modularity = modularity_->isChecked();
+    s.assortativity = assortativity_->isChecked();
+    s.richClub = richClub_->isChecked();
+    s.richClubMax = richClubMax_->text().trimmed();
     s.modularityAlgorithm = modAlgorithm_->currentIndex();
     s.cpType = cpType_->currentIndex() == 1 ? 1 : 2;
     s.randomNetworks = randomNetworks_->text().trimmed();
     s.nodalEfficiency = nodalEff_->isChecked();
+    s.nodalLocalEfficiency = nodalLocalEfficiency_->isChecked();
     s.betweenness = betweenness_->isChecked();
     s.bcBackend = bcBackend_->currentData().toString();
     s.bcThreads = bcThreads_->value();
@@ -376,14 +435,21 @@ void MainWindow::applySettings(const Settings& s) {
     saveCormat_->setChecked(s.saveCorMatrix);
     globalLp_->setChecked(s.globalLp);
     globalCp_->setChecked(s.globalCp);
+    scaleLocalEfficiencyWeights_->setChecked(s.scaleLocalEfficiencyWeights);
+    normalizedLocalEfficiency_->setChecked(s.normalizedLocalEfficiency);
+    globalLocalEfficiency_->setChecked(s.globalLocalEfficiency);
     gamma_->setChecked(s.gamma);
     lambda_->setChecked(s.lambda);
     sigma_->setChecked(s.sigma);
     modularity_->setChecked(s.modularity);
+    assortativity_->setChecked(s.assortativity);
+    richClub_->setChecked(s.richClub);
+    richClubMax_->setText(s.richClubMax);
     modAlgorithm_->setCurrentIndex(qBound(0, s.modularityAlgorithm, 2));
     cpType_->setCurrentIndex(s.cpType == 1 ? 1 : 0);
     randomNetworks_->setText(s.randomNetworks);
     nodalEff_->setChecked(s.nodalEfficiency);
+    nodalLocalEfficiency_->setChecked(s.nodalLocalEfficiency);
     betweenness_->setChecked(s.betweenness);
     bcBackend_->setCurrentIndex(std::max(0, bcBackend_->findData(s.bcBackend)));
     bcThreads_->setValue(s.bcThreads);
@@ -412,6 +478,19 @@ bool MainWindow::checkSettings(const Settings& s) {
     return false;
 }
 
+QString MainWindow::seedFor(const Settings& s) {
+    bool valid = false;
+    const qulonglong seed = qEnvironmentVariable("PAGANI_SEED").toULongLong(&valid);
+    if (valid) return QString::number(seed);
+
+    const QString key = s.toJson();
+    if (key != seedSettings_ || randomSeed_.isEmpty()) {
+        seedSettings_ = key;
+        randomSeed_ = pagani_gui::newRandomSeed();
+    }
+    return randomSeed_;
+}
+
 void MainWindow::saveScript() {
     const Settings s = settings();
     if (!checkSettings(s)) return;
@@ -423,7 +502,8 @@ void MainWindow::saveScript() {
         QMessageBox::critical(this, "Save script", "Cannot write " + f);
         return;
     }
-    file.write(pagani_gui::buildScript(s, appDir(), pagani_gui::newRandomSeed()).toLocal8Bit());
+    const QString seed = pagani_gui::usesRandomNetworks(s) ? seedFor(s) : QString();
+    file.write(pagani_gui::buildScript(s, appDir(), seed).toLocal8Bit());
     scriptPath_->setText(QDir::toNativeSeparators(f));
     status_->setText("Script saved: " + QDir::toNativeSeparators(f));
 }
@@ -444,6 +524,14 @@ void MainWindow::loadScript() {
         return;
     }
     applySettings(s);
+    static const QRegularExpression savedSeed(
+        R"rx(^if not defined PAGANI_SEED set "PAGANI_SEED=([0-9]{1,20})"\r?$)rx",
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
+    const auto match = savedSeed.match(text);
+    bool valid = false;
+    const qulonglong seed = match.captured(1).toULongLong(&valid);
+    seedSettings_ = settings().toJson();
+    randomSeed_ = valid ? QString::number(seed) : QString();
     scriptPath_->setText(QDir::toNativeSeparators(f));
     status_->setText(msg.section('\n', 0, 0));
     if (msg.contains('\n')) QMessageBox::information(this, "Load script", msg);
@@ -469,9 +557,9 @@ void MainWindow::run() {
     // one seed for every step, so that all metrics use the same random networks
     env_ = QProcessEnvironment::systemEnvironment();
     if (pagani_gui::usesRandomNetworks(s)) {
-        if (!env_.contains("PAGANI_SEED")) env_.insert("PAGANI_SEED", pagani_gui::newRandomSeed());
+        env_.insert("PAGANI_SEED", seedFor(s));
         appendLog("Random networks: PAGANI_SEED = " + env_.value("PAGANI_SEED") +
-                      " (lambda, gamma, sigma and Q use the same random networks; set PAGANI_SEED to this "
+                      " (metrics share the same random networks. Set PAGANI_SEED to this "
                       "value to reproduce them)",
                   "#666666");
     }

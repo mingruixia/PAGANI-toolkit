@@ -2,6 +2,8 @@
 
 Windows Release 包中的 `PAGANI.exe` 已启用加权介数。选择 Weighted，在 Nodal Metrics 勾选 Betweenness centrality，然后选 Auto、CPU、GPU 或 Calibrate CPU + GPU。Default threads 优先读取 `PAGANI_THREADS`，未设置时使用最多 32 个线程。运行目录为 `build-m9-cuda/package/`，Qt 运行库及 Windows 平台插件已随程序部署。
 
+2026-12-01 更新：下文保留 M9 当时的实测结果。当前开发版的 Auto 读取本机校准记录，未命中时使用 CPU。当前设置见[使用手册](USER_GUIDE.md)。
+
 ## 混合批次
 
 从 Qt 流程生成器导出批处理并直接执行。同一目录放入历史真实被试的两份 CSR，使用原有 4 mm 掩模、0.2 掩模阈值和 32 线程。输入各有 19,574 个节点。运行环境为 Windows、Qt 5.15.2、CUDA 12.6.2 和 RTX 3080 Ti。

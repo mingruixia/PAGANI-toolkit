@@ -29,6 +29,10 @@ Linux 服务器/集群请下载 `PAGANI-Toolkit-<版本>-linux-x64.tar.gz`：与
 
 命令行参数、输出文件格式、内存需求和常见问题见[使用手册](docs/USER_GUIDE.md)。
 
+## 3.0 版说明
+
+3.0 新增无权和加权局部效率、加权介数（CPU 与 CUDA）、同配系数和富人俱乐部。GUI 与导出的批处理可使用同一个随机网络种子复跑。
+
 ## 2.3 版说明
 
 2.3 新增：直接读取压缩的 `.nii.gz` 图像和掩模（如 fMRIPrep、XCP-D 的输出），结果与解压后的 `.nii` 完全相同；Linux 命令行版（含 GPU 程序，适用于服务器和集群）；GPU 程序支持 Volta（Titan V、V100）和 A100 显卡。命令行参数、文件格式和所有计算结果与 2.2.0 相同。详见 [CHANGELOG](CHANGELOG.md)。

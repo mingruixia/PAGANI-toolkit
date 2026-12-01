@@ -20,6 +20,9 @@ namespace {
 using namespace pagani;
 namespace fs = std::filesystem;
 
+// Require a 1.10x CPU/GPU time ratio before switching on a single timing pair.
+constexpr double kMinimumGpuSpeedup = 1.10;
+
 std::string cpu_name() {
 #if defined(_M_X64) || defined(_M_IX86)
     int regs[4];
@@ -81,7 +84,6 @@ fs::path cache_root() {
 struct Profile {
     std::string key;
     fs::path file;
-    bool reference_gpu = false;
     bool fits = false;
 };
 
@@ -103,19 +105,12 @@ Profile profile(const Csr& g, unsigned isolates) {
     const auto batch = std::min<unsigned long long>(capacity, full_batch);
     p.fits = batch > 0;
     const auto edges = g.nnz()/2;
-#ifdef _WIN32
-    // Bounds are the observed isolate ranges and edge counts in the M9 real-data report.
-    p.reference_gpu = batch == full_batch && cpu.find("Threadripper 3970X") != std::string::npos && threads == 32 &&
-        driver == "32.0.16.2114" && std::string(prop.name) == "NVIDIA GeForce RTX 3080 Ti" &&
-        g.n == 19574 &&
-        ((edges >= 957804 && edges <= 957806 && isolates >= 3343 && isolates <= 4789) ||
-         (edges >= 1915609 && edges <= 1915611 && isolates >= 997 && isolates <= 2647));
-#endif
     const auto dir = cache_root();
     if (dir.empty() || driver.empty() || cpu.empty()) return p;
     std::ostringstream key;
     key << "bc-v1|" << kVersion << '|' << cpu << '|' << threads << '|' << driver << '|';
     for (unsigned char b : prop.uuid.bytes) key << std::hex << std::setw(2) << std::setfill('0') << unsigned(b);
+    // Group isolate fractions in 5 percentage point steps for cache reuse.
     key << std::dec << '|' << g.n << '|' << edges << '|' << (20ull * isolates / g.n) << '|' << batch;
     p.key = key.str();
     uint64_t hash = 14695981039346656037ull;
@@ -174,16 +169,16 @@ std::vector<double> dispatch_weighted_bc(const pagani::Csr& g, const std::string
                     std::abs(cpu[i]-gpu_values[i]) > 1e-8 + 1e-6*std::abs(cpu[i]))
                     throw Error("calibration failed: CPU/GPU mismatch at node "+std::to_string(i));
             }
-            const std::string winner = cpu_s >= 1.10*gpu_s ? "gpu" : "cpu";
+            const std::string winner = cpu_s >= kMinimumGpuSpeedup * gpu_s ? "gpu" : "cpu";
             store(p,winner);
             std::cout << "backend=calibrate cpu_s=" << cpu_s << " gpu_s=" << gpu_s
                       << " saved=" << winner << std::endl;
             return cpu;
         }
         const auto prior = cached(p);
-        const bool gpu_selected = prior.empty() ? p.reference_gpu : prior=="gpu";
+        const bool gpu_selected = prior == "gpu";
         std::cout << "backend=" << (gpu_selected ? "gpu" : "cpu") << " reason="
-                  << (!prior.empty() ? "local calibration" : p.reference_gpu ? "M9 measured profile" : "uncalibrated profile")
+                  << (prior.empty() ? "uncalibrated profile (use --backend calibrate to compare)" : "local calibration")
                   << std::endl;
         return gpu_selected ? gpu::betweenness_weighted(g) : betweenness_weighted(g);
     } catch (const cuda::ResourceError& e) {

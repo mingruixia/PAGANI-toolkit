@@ -162,6 +162,139 @@ int main(int argc, char** argv) {
         CHECK(newRandomSeed() != newRandomSeed());
     }
 
+    // M10 operates directly on CSR and shares the random-network stream.
+    for (bool weighted : {false, true}) {
+        Settings mixing;
+        mixing.workingDir = s.workingDir;
+        mixing.weighted = weighted;
+        mixing.assortativity = true;
+        CHECK(validate(mixing).isEmpty());
+        CHECK(buildCommands(mixing, appDir).size() == 1);
+        CHECK(!usesRandomNetworks(mixing));
+
+        mixing.assortativity = false;
+        mixing.richClub = true;
+        mixing.randomNetworks.clear();
+        CHECK(validate(mixing).isEmpty());
+        auto commands = buildCommands(mixing, appDir);
+        CHECK(commands.size() == 1 &&
+              commands.first().args == (QStringList{networkDirectory(mixing), "0"}));
+        CHECK(!buildScript(mixing, appDir, "4242").contains("PAGANI_SEED"));
+        CHECK(!usesRandomNetworks(mixing));
+
+        mixing.assortativity = true;
+        mixing.richClubMax = "8";
+        mixing.randomNetworks = "3";
+        const QString script = buildScript(mixing, appDir, "4242");
+        CHECK(script.contains("PAGANI_SEED=4242"));
+        CHECK(usesRandomNetworks(mixing));
+        commands = buildCommands(mixing, appDir);
+        CHECK(commands.size() == 2 &&
+              commands.first().program == toolPath(appDir, weighted, "Assortativity") &&
+              commands.last().program == toolPath(appDir, weighted, "RichClub") &&
+              commands.last().args == (QStringList{networkDirectory(mixing), "3", "8"}));
+        Settings back;
+        CHECK(parseScript(script, back, nullptr) && same(mixing, back));
+
+        QStringList lines = script.split("\r\n");
+        lines.removeAt(2);  // remove the embedded JSON
+        QString message;
+        CHECK(parseScript(lines.join("\r\n"), back, &message));
+        CHECK(!message.contains("Ignored lines"));
+        CHECK(back.weighted == weighted && back.assortativity && back.richClub);
+        CHECK(back.randomNetworks == "3" && back.richClubMax == "8");
+        CHECK(networkDirectory(back) == networkDirectory(mixing));
+
+        for (const QString& badCount : QStringList{"-1", "2.5", "a", "100001", "2147483648"}) {
+            Settings invalid = mixing;
+            invalid.randomNetworks = badCount;
+            CHECK(validate(invalid).join(" ").contains("Random networks"));
+        }
+        for (const QString& badLevel : QStringList{"0", "-1", "2.1", "a", "2147483648"}) {
+            Settings invalid = mixing;
+            invalid.richClubMax = badLevel;
+            CHECK(validate(invalid).join(" ").contains("Rich-club Max k"));
+        }
+        mixing.randomNetworks = "100000";
+        mixing.richClubMax = "2147483647";
+        CHECK(validate(mixing).isEmpty());
+        mixing.randomNetworks = "00";
+        CHECK(!usesRandomNetworks(mixing));
+        CHECK(validate(mixing).isEmpty());
+        mixing.gamma = true;
+        CHECK(!validate(mixing).isEmpty());
+        mixing.gamma = false;
+        mixing.workingDir = tmp.path();
+        CHECK(validate(mixing).join(" ").contains("Network folder"));
+    }
+    {
+        Settings old;
+        CHECK(Settings::fromJson(R"({"version":"2.1","globalCp":true})", old));
+        CHECK(old.globalCp && !old.assortativity && !old.richClub && old.richClubMax.isEmpty());
+    }
+
+    // Local efficiency runs as one command for any combination of outputs.
+    for (bool weighted : {false, true}) {
+        Settings leff;
+        leff.weighted = weighted;
+        leff.workingDir = s.workingDir;
+        leff.globalLocalEfficiency = true;
+        leff.scaleLocalEfficiencyWeights = true;
+        CHECK(validate(leff).isEmpty());
+        auto commands = buildCommands(leff, appDir);
+        CHECK(commands.size() == 1 && commands.first().program == toolPath(appDir, weighted, "LocalEfficiency"));
+        QStringList expected{networkDirectory(leff), "0", "g"};
+        if (weighted) expected << "--normalize-weights";
+        CHECK(commands.size() == 1 && commands.first().args == expected);
+        CHECK(!usesRandomNetworks(leff));
+
+        leff.globalLocalEfficiency = false;
+        leff.normalizedLocalEfficiency = true;
+        for (const QString& invalid : QStringList{"", "0", "-1", "2.5", "100001"}) {
+            leff.randomNetworks = invalid;
+            CHECK(!validate(leff).isEmpty());
+        }
+        leff.randomNetworks = "4";
+        CHECK(validate(leff).isEmpty());
+        commands = buildCommands(leff, appDir);
+        CHECK(commands.size() == 1 && commands.first().args.mid(1, 2) == (QStringList{"4", "r"}));
+
+        leff.nodalLocalEfficiency = true;
+        CHECK(validate(leff).join(" ").contains("Mask file"));
+        leff.maskFile = s.maskFile;
+        leff.globalLocalEfficiency = true;
+        leff.construct = true;
+        leff.sparsityThreshold = true;
+        leff.thresholds = "10";
+        CHECK(validate(leff).isEmpty());
+        commands = buildCommands(leff, appDir);
+        CHECK(commands.size() == 3 && find(commands, "CUCorMat") == &commands.first() &&
+              find(commands, "LocalEfficiency") == &commands[1] && find(commands, "ConvertNII") == &commands.last());
+        CHECK(find(commands, "LocalEfficiency") &&
+              find(commands, "LocalEfficiency")->args.mid(1, 2) == (QStringList{"4", "gnr"}));
+        const auto script = buildScript(leff, appDir, "4242");
+        CHECK(script.contains("PAGANI_SEED=4242"));
+        Settings back;
+        CHECK(parseScript(script, back, nullptr) && same(leff, back));
+        QStringList lines = script.split("\r\n");
+        lines.removeAt(2);
+        CHECK(parseScript(lines.join("\r\n"), back, nullptr));
+        CHECK(back.construct && back.weighted == weighted && back.globalLocalEfficiency &&
+              back.nodalLocalEfficiency && back.normalizedLocalEfficiency && back.randomNetworks == "4" &&
+              back.scaleLocalEfficiencyWeights == weighted);
+
+        leff.globalLocalEfficiency = leff.normalizedLocalEfficiency = false;
+        commands = buildCommands(leff, appDir);
+        CHECK(find(commands, "LocalEfficiency") &&
+              find(commands, "LocalEfficiency")->args.mid(1, 2) == (QStringList{"0", "n"}));
+    }
+    {
+        Settings old;
+        CHECK(Settings::fromJson(R"({"version":"2.1","globalCp":true})", old));
+        CHECK(old.globalCp && !old.globalLocalEfficiency && !old.nodalLocalEfficiency &&
+              !old.normalizedLocalEfficiency && !old.scaleLocalEfficiencyWeights);
+    }
+
     // command parsing without the embedded settings (older scripts)
     {
         Settings t = s;

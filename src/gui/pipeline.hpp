@@ -8,6 +8,8 @@
 
 namespace pagani_gui {
 
+inline constexpr int kMaxRandomNetworks = 100000;
+
 struct Settings {
     // inputs
     QString workingDir;     // folder with the 4D images (and the network sub-folders)
@@ -27,16 +29,23 @@ struct Settings {
     // global metrics
     bool globalLp = false;
     bool globalCp = false;
+    bool globalLocalEfficiency = false;
+    bool normalizedLocalEfficiency = false;
+    bool scaleLocalEfficiencyWeights = false;
     bool gamma = false;
     bool lambda = false;
     bool sigma = false;
     bool modularity = false;
+    bool assortativity = false;
+    bool richClub = false;
+    QString richClubMax;           // empty uses each network's maximum degree
     int modularityAlgorithm = 0;   // 0 Louvain, 1 Newman (GPU), 2 Newman (CPU)
     int cpType = 2;                // weighted Cp: 1 Barrat, 2 Onnela
     QString randomNetworks = "10";
 
     // nodal metrics
     bool nodalEfficiency = false;
+    bool nodalLocalEfficiency = false;
     bool betweenness = false;
     QString bcBackend = "auto";  // auto, cpu, gpu or calibrate
     int bcThreads = 0;           // 0 uses PAGANI_THREADS or, if unset, at most 32 threads
@@ -67,13 +76,11 @@ QStringList validate(const Settings& s);
 // Commands to run, in order.
 QVector<Command> buildCommands(const Settings& s, const QString& appDir);
 
-// True when the commands analyse random networks (lambda, gamma, sigma or the
-// modularity of random networks).
+// True when any selected metric analyses random networks.
 bool usesRandomNetworks(const Settings& s);
 
 // A new seed for the random networks of one run (decimal, for PAGANI_SEED).
-// All tools of a run use the same seed, so lambda, gamma, sigma and the Q of
-// random networks are computed from the same random networks.
+// All tools of a run use this seed to generate the same random networks.
 QString newRandomSeed();
 
 // Windows batch script with the commands (and the settings embedded as a

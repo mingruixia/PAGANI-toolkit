@@ -52,6 +52,11 @@ pagani_tool(newman_cpu_weighted   Newman_Modularity_CPU weighted   SOURCES modul
 pagani_tool(local_efficiency LocalEfficiency unweighted SOURCES local_efficiency.cpp)
 pagani_tool(local_efficiency_weighted LocalEfficiency weighted SOURCES local_efficiency.cpp)
 
+foreach(v unweighted weighted)
+  pagani_tool(assortativity_${v} Assortativity ${v} SOURCES assortativity.cpp)
+  pagani_tool(rich_club_${v} RichClub ${v} SOURCES rich_club.cpp)
+endforeach()
+
 # The weighted betweenness CPU reference also runs without CUDA.
 pagani_tool(cubc_weighted_cpu CUBC weighted SOURCES betweenness.cpp DEFS PAGANI_CPU_BACKEND)
 
