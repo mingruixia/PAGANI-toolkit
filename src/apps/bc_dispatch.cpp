@@ -126,15 +126,45 @@ std::string cached(const Profile& p) {
     return {};
 }
 
-void store(const Profile& p, const std::string& winner) {
-    if (p.file.empty()) throw Error("Cannot identify hardware or a writable calibration location");
-    fs::create_directories(p.file.parent_path());
-    bc_replace_file(p.file,[&](const auto& tmp) {
-        std::ofstream out(tmp);
-        out << p.key << '\n' << winner << '\n';
-        out.close();
-        if (!out) throw Error("Cannot save BC calibration");
-    });
+std::vector<double> calibrate(const Csr& g, const Profile& p, double setup_s) {
+    if (p.file.empty())
+        throw Error("Cannot identify hardware or cache location for BC calibration");
+    const auto dir = p.file.parent_path();
+    const auto hint = "Set PAGANI_BC_CACHE_DIR to a writable directory.";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) throw Error("Cannot create BC calibration directory " + dir.string() + ". " + hint);
+
+    std::vector<double> cpu;
+    std::string winner;
+    double cpu_s = 0.0, gpu_s = 0.0;
+    try {
+        bc_replace_file(p.file, [&](const auto& tmp) {
+            // Open the actual pending record before timing either backend.
+            std::ofstream out(tmp);
+            if (!out) throw Error("Cannot open BC calibration record in " + dir.string() + ". " + hint);
+            Timer ct;
+            cpu = betweenness_weighted(g);
+            cpu_s = ct.seconds();
+            Timer gt;
+            const auto gpu_values = gpu::betweenness_weighted(g);
+            gpu_s = gt.seconds() + setup_s;
+            for (size_t i=0; i<cpu.size(); ++i) {
+                if (!std::isfinite(gpu_values[i]) || !std::isfinite(cpu[i]) ||
+                    std::abs(cpu[i]-gpu_values[i]) > 1e-8 + 1e-6*std::abs(cpu[i]))
+                    throw Error("calibration failed: CPU/GPU mismatch at node "+std::to_string(i));
+            }
+            winner = cpu_s >= kMinimumGpuSpeedup * gpu_s ? "gpu" : "cpu";
+            out << p.key << '\n' << winner << '\n';
+            out.close();
+            if (!out) throw Error("Cannot write BC calibration record in " + dir.string() + ". " + hint);
+        });
+    } catch (const fs::filesystem_error& e) {
+        throw Error(std::string(e.what()) + ". " + hint);
+    }
+    std::cout << "backend=calibrate cpu_s=" << cpu_s << " gpu_s=" << gpu_s
+              << " saved=" << winner << std::endl;
+    return cpu;
 }
 } // namespace
 
@@ -157,24 +187,7 @@ std::vector<double> dispatch_weighted_bc(const pagani::Csr& g, const std::string
         const auto p = profile(g,isolates);
         const double setup_s = setup.seconds();
         if (!p.fits) throw cuda::ResourceError("insufficient free memory for weighted BC");
-        if (mode=="calibrate") {
-            Timer ct;
-            auto cpu = betweenness_weighted(g);
-            const double cpu_s = ct.seconds();
-            Timer gt;
-            const auto gpu_values = gpu::betweenness_weighted(g);
-            const double gpu_s = gt.seconds() + setup_s;
-            for (size_t i=0; i<cpu.size(); ++i) {
-                if (!std::isfinite(gpu_values[i]) || !std::isfinite(cpu[i]) ||
-                    std::abs(cpu[i]-gpu_values[i]) > 1e-8 + 1e-6*std::abs(cpu[i]))
-                    throw Error("calibration failed: CPU/GPU mismatch at node "+std::to_string(i));
-            }
-            const std::string winner = cpu_s >= kMinimumGpuSpeedup * gpu_s ? "gpu" : "cpu";
-            store(p,winner);
-            std::cout << "backend=calibrate cpu_s=" << cpu_s << " gpu_s=" << gpu_s
-                      << " saved=" << winner << std::endl;
-            return cpu;
-        }
+        if (mode=="calibrate") return calibrate(g, p, setup_s);
         const auto prior = cached(p);
         const bool gpu_selected = prior == "gpu";
         std::cout << "backend=" << (gpu_selected ? "gpu" : "cpu") << " reason="

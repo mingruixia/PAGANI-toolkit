@@ -18,7 +18,19 @@ PAGANI 以每个灰质体素为节点、体素时间序列间经阈值化的相�
 
 运行环境：64 位 Windows 10/11；NVIDIA 显卡（GTX 10 系列及更新，计算能力 ≥ 6.1），并安装较新的显卡驱动（支持 CUDA 12，Windows 驱动版本 ≥ 527.41）；无需安装 CUDA 工具包。
 
-Linux 服务器/集群请下载 `PAGANI-Toolkit-<版本>-linux-x64.tar.gz`：与 Windows 版相同的全部命令行程序（无图形界面），适用于 glibc ≥ 2.28 的 x86-64 Linux（RHEL/Rocky/Alma 8、Ubuntu 20.04、Debian 11 及更新），NVIDIA 驱动 ≥ 525.60.13；包内 `example_pipeline.sh` 给出完整分析流程示例。
+Linux 服务器/集群请下载 `PAGANI-Toolkit-<版本>-linux-x64.tar.gz`：与 Windows 版相同的全部命令行程序（无图形界面），适用于 glibc ≥ 2.28 的 x86-64 Linux（RHEL/Rocky/Alma 8、Ubuntu 20.04、Debian 11 及更新），NVIDIA 驱动 ≥ 525.60.13；包内 `example_pipeline.sh` 可一次运行无权网络分析并导出十列汇总表：
+
+```sh
+bash /opt/PAGANI/example_pipeline.sh /data/study/bold /data/study/grey.nii.gz
+```
+
+汇总表为 `/data/study/bold/unweighted-summary.tsv`。默认计算 Lp 和 Cp。需要填齐十列时，在脚本名后加 `--full`，例如 `bash /opt/PAGANI/example_pipeline.sh --full /data/study/bold /data/study/grey.nii.gz`。完整模式在同一次最短路径计算中输出全局效率，并计算观测网络的平均局部效率和度同配系数。请配套使用支持输出标志 `e` 的 `CUBFW_Lp`。快速模式汇总目录中已有的指标文件，缺失值留空。已有结果也可用包内的 Python 3.6+ 脚本导出与 Windows 界面相同的十列 TSV 汇总，例如：
+
+```sh
+python3 /opt/PAGANI/export_summary.py /data/study --type weighted /data/study/weighted-summary.tsv
+```
+
+输入是包含 `weighted` 或 `unweighted` 子目录的工作目录。无权网络请使用 `--type unweighted`。脚本仅读取已有结果，缺失指标留空。
 
 基本流程：
 

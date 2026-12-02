@@ -15,6 +15,9 @@ namespace gpu {
 // otherwise it is streamed tile by tile from host memory.
 EfficiencyResult efficiency_fw(const Csr& g, bool weighted);
 
+// Batched single-source distances on weighted CSR (no all-pairs matrix).
+EfficiencyResult efficiency_weighted_sparse(const Csr& g);
+
 // Path length / efficiency of an unweighted network with a bit-parallel
 // multi-source BFS on the GPU (no distance matrix); same results as
 // pagani::efficiency(g, false).  efficiency_bfs_fits() tells whether the

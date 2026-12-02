@@ -33,6 +33,47 @@ def write(tmp_path, A, weighted, name="net"):
     return d, str(f)[:-4]
 
 
+@gpu_only
+@pytest.mark.parametrize("edgeless", [False, True])
+def test_sparse_weighted_efficiency(tmp_path, edgeless):
+    # One weighted path and an isolated node; both directions count.
+    matrix = np.zeros((4, 4))
+    if not edgeless:
+        matrix[0, 1] = matrix[1, 0] = 0.5
+        matrix[1, 2] = matrix[2, 1] = 1
+    d, stem = write(tmp_path, matrix, True)
+    run("CUBFW_Lp", True, d, 0, "gen", "--sparse")
+    sums = np.zeros(4) if edgeless else np.array([0.5 + 1/3, 1.5, 1 + 1/3, 0])
+    np.testing.assert_allclose(R.read_nm(stem + "_eff.nm"), sums / 3, rtol=1e-6)
+    assert R.read_first_number(stem + "_global_efficiency.txt") == pytest.approx(sums.sum() / 12)
+    expected_lp = np.inf if edgeless else 12 / sums.sum()
+    assert R.read_first_number(stem + "_Lp.txt") == pytest.approx(expected_lp, rel=1e-5)
+
+
+@gpu_only
+@pytest.mark.parametrize("asymmetry", ["none", "weight", "edge"])
+def test_sparse_weighted_efficiency_wide_frontier(tmp_path, asymmetry):
+    from scipy.sparse.csgraph import dijkstra
+
+    rng = np.random.default_rng(558)
+    upper = np.triu(rng.choice([0.0, 0.125, 0.5, 1.0], size=(180, 180)), 1)
+    matrix = upper + upper.T
+    matrix[-1, :] = matrix[:, -1] = 0
+    if asymmetry != "none":
+        i, j = np.argwhere(upper > 0)[0]
+        matrix[i, j] = 0.25 if asymmetry == "weight" else 0
+    folder, stem = write(tmp_path, matrix, True)
+    proc = run("CUBFW_Lp", True, folder, 0, "gen", "--sparse")
+    mode = "push-pull" if asymmetry == "none" else "push"
+    assert f"traversal={mode}" in proc.stdout.split()
+    lengths = np.divide(1.0, matrix, out=np.zeros_like(matrix), where=matrix > 0)
+    distances = dijkstra(lengths, directed=True)
+    np.fill_diagonal(distances, np.inf)
+    expected = (1.0 / distances).sum(axis=1) / (len(matrix) - 1)
+    np.testing.assert_allclose(R.read_nm(stem + "_eff.nm"), expected, rtol=1e-6)
+    assert R.read_first_number(stem + "_global_efficiency.txt") == pytest.approx(expected.mean())
+
+
 def test_betweenness(tmp_path):
     A = R.modular_graph(n=150, seed=5)
     d, stem = write(tmp_path, A, False)

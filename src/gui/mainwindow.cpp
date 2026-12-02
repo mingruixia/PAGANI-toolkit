@@ -32,11 +32,13 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSaveFile>
 #include <QSettings>
 #include <QSplitter>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTextStream>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -66,6 +68,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     Settings s;
     if (Settings::fromJson(st.value("lastSettings").toString(), s)) applySettings(s);
     scriptPath_->setText(st.value("lastScript").toString());
+    relativeScript_->setChecked(st.value("relativeScript", false).toBool());
     restoreGeometry(st.value("geometry").toByteArray());
     updateEnabledState();
 }
@@ -163,6 +166,22 @@ void MainWindow::buildUi() {
     globalLp_ = new QCheckBox("Characteristic path length (Lp)");
     globalLp_->setToolTip(tip("Lp = 1 / global efficiency (harmonic mean of the shortest path lengths; distance "
                               "= 1/weight in weighted networks). Output: *_Lp.txt"));
+    globalEfficiency_ = new QCheckBox("Global efficiency");
+    globalEfficiency_->setObjectName("globalEfficiency");
+    globalEfficiency_->setToolTip("Mean inverse shortest-path distance over all ordered pairs of distinct nodes. "
+                                 "Unreachable pairs contribute zero. Writes *_global_efficiency.txt.");
+    sparseWeightedPaths_ = new QCheckBox("Use sparse GPU for weighted shortest paths");
+    sparseWeightedPaths_->setObjectName("sparseWeightedPaths");
+    sparseWeightedPaths_->setToolTip("Select Weighted under Data and enable a shortest-path metric. "
+                                    "Processes sources in batches to limit memory use on large sparse networks. "
+                                    "Applies to Lp, global and nodal efficiency, and the Lp calculation for lambda and sigma.");
+    matrixEstimate_ = new QLabel;
+    matrixEstimate_->setObjectName("denseMatrixEstimate");
+    matrixEstimate_->setTextFormat(Qt::PlainText);
+    matrixEstimate_->setWordWrap(true);
+    matrixEstimate_->hide();
+    matrixEstimate_->setToolTip("One float32 distance per ordered pair of nodes. The dense algorithm also needs "
+                                "tile padding and working memory; it can stream tiles from host RAM.");
     globalCp_ = new QCheckBox("Clustering coefficient (Cp)");
     globalCp_->setToolTip(tip("Mean clustering coefficient over all nodes. Output: *_cp.txt"));
     cpTypeLabel_ = new QLabel("Type");
@@ -202,10 +221,12 @@ void MainWindow::buildUi() {
     auto* maxLabel = new QLabel("Max k");
     maxLabel->setBuddy(richClubMax_);
     gGrid->addWidget(row({globalLp_, globalCp_, cpTypeLabel_, cpType_}), 0, 0);
-    gGrid->addWidget(row({gamma_, lambda_, sigma_}), 1, 0);
-    gGrid->addWidget(row({modularity_, modAlgorithm_, new QLabel("   Random networks"), randomNetworks_}), 2, 0);
-    gGrid->addWidget(row({assortativity_, richClub_}), 3, 0);
-    gGrid->addWidget(row({richClubRule_, maxLabel, richClubMax_}), 4, 0);
+    gGrid->addWidget(sparseWeightedPaths_, 1, 0);
+    gGrid->addWidget(matrixEstimate_, 2, 0);
+    gGrid->addWidget(row({gamma_, lambda_, sigma_}), 3, 0);
+    gGrid->addWidget(row({modularity_, modAlgorithm_, new QLabel("   Random networks"), randomNetworks_}), 4, 0);
+    gGrid->addWidget(row({assortativity_, richClub_}), 5, 0);
+    gGrid->addWidget(row({richClubRule_, maxLabel, richClubMax_}), 6, 0);
     globalLocalEfficiency_ = new QCheckBox("Mean local efficiency");
     globalLocalEfficiency_->setObjectName("globalLocalEfficiency");
     globalLocalEfficiency_->setToolTip("Mean over all nodes. Writes *_leff.txt.");
@@ -217,9 +238,9 @@ void MainWindow::buildUi() {
     scaleLocalEfficiencyWeights_->setObjectName("scaleLocalEfficiencyWeights");
     scaleLocalEfficiencyWeights_->setToolTip("Divides all edge weights by the network maximum before evaluating "
                                             "weighted local efficiency.");
-    gGrid->addWidget(globalLocalEfficiency_, 5, 0);
-    gGrid->addWidget(normalizedLocalEfficiency_, 6, 0);
-    gGrid->addWidget(scaleLocalEfficiencyWeights_, 7, 0);
+    gGrid->addWidget(row({globalEfficiency_, globalLocalEfficiency_}), 7, 0);
+    gGrid->addWidget(normalizedLocalEfficiency_, 8, 0);
+    gGrid->addWidget(scaleLocalEfficiencyWeights_, 9, 0);
 
     // --------------------------------------------------------- nodal metrics
     auto* nodalBox = new QGroupBox("Nodal Metrics (converted to NIfTI images with the mask)");
@@ -274,9 +295,17 @@ void MainWindow::buildUi() {
     auto* scriptRow = new QHBoxLayout;
     scriptRow->addWidget(new QLabel("Script"));
     scriptRow->addWidget(scriptPath_, 1);
+    relativeScript_ = new QCheckBox("Use relative paths");
+    relativeScript_->setObjectName("relativeScript");
+    relativeScript_->setToolTip("Save paths relative to the batch file. Keep the same folder layout when moving the tools and data.");
+    scriptRow->addWidget(relativeScript_);
     scriptRow->addWidget(loadButton_);
     scriptRow->addWidget(saveButton_);
     auto* runRow = new QHBoxLayout;
+    summaryButton_ = new QPushButton("Export summary (TSV)...");
+    summaryButton_->setToolTip("Collect existing path, clustering, local efficiency and assortativity results for the selected network type.");
+    connect(summaryButton_, &QPushButton::clicked, this, &MainWindow::exportSummary);
+    runRow->addWidget(summaryButton_);
     runRow->addStretch(1);
     runRow->addWidget(stopButton_);
     runRow->addWidget(runButton_);
@@ -331,8 +360,19 @@ void MainWindow::buildUi() {
     setCentralWidget(central);
     resize(w0, h0);
 
+    auto* previewDelay = new QTimer(this);
+    previewDelay->setSingleShot(true);
+    previewDelay->setInterval(250);
+    connect(workingDir_, &QLineEdit::textChanged, this, [this, previewDelay] {
+        matrixEstimate_->hide();
+        previewDelay->start();
+    });
+    connect(previewDelay, &QTimer::timeout, this, &MainWindow::updateMatrixEstimate);
+    connect(construct_, &QGroupBox::toggled, this, &MainWindow::updateMatrixEstimate);
+    connect(networkType_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::updateMatrixEstimate);
+
     // dependencies between options
-    for (QCheckBox* c : {group_, saveCormat_, globalLp_, globalCp_, gamma_, lambda_, sigma_, modularity_, nodalEff_,
+    for (QCheckBox* c : {group_, saveCormat_, globalLp_, globalEfficiency_, globalCp_, gamma_, lambda_, sigma_, modularity_, nodalEff_,
                          nodalCp_, degree_, betweenness_, eigenvector_, participation_, richClub_,
                          globalLocalEfficiency_, nodalLocalEfficiency_, normalizedLocalEfficiency_})
         connect(c, &QCheckBox::toggled, this, &MainWindow::updateEnabledState);
@@ -348,6 +388,14 @@ void MainWindow::buildUi() {
     connect(modularity_, &QCheckBox::toggled, this, [this](bool on) { if (!on) participation_->setChecked(false); });
 }
 
+void MainWindow::updateMatrixEstimate() {
+    QString estimate;
+    if (networkType_->currentIndex() == 1 && !construct_->isChecked() && !workingDir_->text().trimmed().isEmpty())
+        estimate = pagani_gui::denseMatrixEstimate(pagani_gui::networkDirectory(settings()));
+    matrixEstimate_->setText(estimate);
+    matrixEstimate_->setVisible(!estimate.isEmpty());
+}
+
 void MainWindow::updateEnabledState() {
     const bool weighted = networkType_->currentIndex() == 1;
     const bool standard = standard_->isChecked() && construct_->isChecked();
@@ -359,6 +407,9 @@ void MainWindow::updateEnabledState() {
     cpTypeLabel_->setEnabled(cpType_->isEnabled());
     cpType_->setVisible(weighted);
     cpTypeLabel_->setVisible(weighted);
+    sparseWeightedPaths_->setVisible(weighted);
+    sparseWeightedPaths_->setEnabled(weighted && (globalLp_->isChecked() || globalEfficiency_->isChecked() ||
+                                     nodalEff_->isChecked() || lambda_->isChecked() || sigma_->isChecked()));
     modAlgorithm_->setEnabled(modularity_->isChecked());
     bcBackend_->setVisible(weighted);
     bcThreads_->setVisible(weighted);
@@ -394,7 +445,9 @@ Settings MainWindow::settings() const {
     s.groupNetwork = group_->isChecked() && !s.highResolution;
     s.fisherAverage = fisher_->isChecked();
     s.saveCorMatrix = saveCormat_->isChecked() && !s.highResolution;
+    s.globalEfficiency = globalEfficiency_->isChecked();
     s.globalLp = globalLp_->isChecked();
+    s.sparseWeightedPaths = sparseWeightedPaths_->isChecked();
     s.globalCp = globalCp_->isChecked();
     s.scaleLocalEfficiencyWeights = scaleLocalEfficiencyWeights_->isChecked();
     s.normalizedLocalEfficiency = normalizedLocalEfficiency_->isChecked();
@@ -433,7 +486,9 @@ void MainWindow::applySettings(const Settings& s) {
     group_->setChecked(s.groupNetwork);
     (s.fisherAverage ? fisher_ : ordinary_)->setChecked(true);
     saveCormat_->setChecked(s.saveCorMatrix);
+    globalEfficiency_->setChecked(s.globalEfficiency);
     globalLp_->setChecked(s.globalLp);
+    sparseWeightedPaths_->setChecked(s.sparseWeightedPaths);
     globalCp_->setChecked(s.globalCp);
     scaleLocalEfficiencyWeights_->setChecked(s.scaleLocalEfficiencyWeights);
     normalizedLocalEfficiency_->setChecked(s.normalizedLocalEfficiency);
@@ -491,19 +546,44 @@ QString MainWindow::seedFor(const Settings& s) {
     return randomSeed_;
 }
 
+void MainWindow::exportSummary() {
+    const Settings s = settings();
+    if (s.workingDir.isEmpty()) {
+        QMessageBox::warning(this, "Export summary", "Choose a working directory first.");
+        return;
+    }
+    const QString name = s.weighted ? "weighted_summary.tsv" : "unweighted_summary.tsv";
+    const QString path = QFileDialog::getSaveFileName(this, "Export network summary", QDir(s.workingDir).filePath(name),
+                                                      "Tab-separated values (*.tsv)");
+    if (path.isEmpty()) return;
+    QString message;
+    if (!pagani_gui::exportNetworkSummary(s, path, message)) {
+        QMessageBox::warning(this, "Export summary", message);
+        return;
+    }
+    status_->setText(message);
+    appendLog(message);
+}
+
 void MainWindow::saveScript() {
     const Settings s = settings();
     if (!checkSettings(s)) return;
     QString start = scriptPath_->text().isEmpty() ? QDir(s.workingDir).filePath("pagani_script.bat") : scriptPath_->text();
     QString f = QFileDialog::getSaveFileName(this, "Save script", start, "Batch script (*.bat);;All files (*)");
     if (f.isEmpty()) return;
-    QFile file(f);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    const bool portable = relativeScript_->isChecked();
+    const QString seed = pagani_gui::usesRandomNetworks(s) ? seedFor(s) : QString();
+    const QString script = pagani_gui::buildScript(s, appDir(), seed, portable ? f : QString());
+    if (script.isEmpty()) {
+        QMessageBox::warning(this, "Save script", "Relative paths require the script, toolkit, data and mask on the same drive or share.");
+        return;
+    }
+    QSaveFile file(f);
+    const QByteArray bytes = portable ? script.toUtf8() : script.toLocal8Bit();
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         QMessageBox::critical(this, "Save script", "Cannot write " + f);
         return;
     }
-    const QString seed = pagani_gui::usesRandomNetworks(s) ? seedFor(s) : QString();
-    file.write(pagani_gui::buildScript(s, appDir(), seed).toLocal8Bit());
     scriptPath_->setText(QDir::toNativeSeparators(f));
     status_->setText("Script saved: " + QDir::toNativeSeparators(f));
 }
@@ -516,14 +596,17 @@ void MainWindow::loadScript() {
         QMessageBox::critical(this, "Load script", "Cannot read " + f);
         return;
     }
-    const QString text = QString::fromLocal8Bit(file.readAll());
+    const QByteArray bytes = file.readAll();
+    const bool portable = pagani_gui::isPortableScript(bytes);
+    const QString text = portable ? QString::fromUtf8(bytes) : QString::fromLocal8Bit(bytes);
     Settings s;
     QString msg;
-    if (!pagani_gui::parseScript(text, s, &msg)) {
+    if (!pagani_gui::parseScript(text, s, &msg, f)) {
         QMessageBox::warning(this, "Load script", msg);
         return;
     }
     applySettings(s);
+    relativeScript_->setChecked(portable);
     static const QRegularExpression savedSeed(
         R"rx(^if not defined PAGANI_SEED set "PAGANI_SEED=([0-9]{1,20})"\r?$)rx",
         QRegularExpression::CaseInsensitiveOption | QRegularExpression::MultilineOption);
@@ -656,6 +739,7 @@ void MainWindow::setRunning(bool running) {
     settingsPanel_->setEnabled(!running);
     runButton_->setEnabled(!running);
     saveButton_->setEnabled(!running);
+    summaryButton_->setEnabled(!running);
     loadButton_->setEnabled(!running);
     stopButton_->setEnabled(running);
 }
@@ -683,6 +767,7 @@ void MainWindow::closeEvent(QCloseEvent* e) {
     QSettings st;
     st.setValue("lastSettings", settings().toJson());
     st.setValue("lastScript", scriptPath_->text());
+    st.setValue("relativeScript", relativeScript_->isChecked());
     st.setValue("geometry", saveGeometry());
     e->accept();
 }

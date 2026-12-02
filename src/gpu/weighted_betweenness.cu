@@ -5,20 +5,14 @@
 #include <math_constants.h>
 
 #include "cuda_common.hpp"
+#include "weighted_distances.cuh"
 #include "pagani/gpu.hpp"
 
 namespace pagani::gpu {
 namespace {
 
-using Bits = unsigned long long;
+using namespace weighted_sssp;
 using cuda::DeviceBuffer;
-
-struct Graph {
-    const unsigned* rows;
-    const unsigned* cols;
-    const double* length;
-    unsigned n;
-};
 
 __device__ bool shortest_arc(double from, double length, double to) {
     double candidate = from + length;
@@ -48,53 +42,11 @@ __global__ void weighted_sources(Graph g, unsigned first, Bits* distances, doubl
     __shared__ int tail;
     constexpr int lanes = wide_rows ? 32 : 1;
     const int lane = threadIdx.x % lanes;
-    for (unsigned v = threadIdx.x; v < g.n; v += blockDim.x) {
-        distance[v] = __double_as_longlong(v == source ? 0.0 : CUDART_INF);
-        delta[v] = 0.0;
-        tag[v] = 0;
-    }
-    if (threadIdx.x == 0) queue[0] = source;
-    __syncthreads();
-
-    // Positive double bit patterns have the same ordering as unsigned integers.
-    // Re-enqueue every improved label, at most once in the next frontier.
-    int count = 1;
-    for (int round = 1; count; ++round) {
-        if (threadIdx.x == 0) tail = 0;
-        __syncthreads();
-        // Coalesce long rows across a warp. A read-only snapshot from the
-        // previous round in delta filters losing relaxations before issuing atomics.
-        if constexpr (wide_rows) {
-            for (unsigned v = threadIdx.x; v < g.n; v += blockDim.x)
-                delta[v] = __longlong_as_double(distance[v]);
-            __syncthreads();
-        }
-        for (int q = threadIdx.x / lanes; q < count; q += blockDim.x / lanes) {
-            unsigned u = queue[q];
-            double du;
-            if constexpr (wide_rows) du = delta[u];
-            else du = __longlong_as_double(atomicCAS(distance + u, 0ULL, 0ULL));
-            for (size_t k = size_t(g.rows[u]) + lane; k < g.rows[u + 1]; k += lanes) {
-                unsigned v = g.cols[k];
-                double proposed = du + g.length[k];
-                if constexpr (wide_rows) {
-                    if (proposed >= delta[v]) continue;
-                }
-                Bits candidate = __double_as_longlong(proposed);
-                if (atomicMin(distance + v, candidate) > candidate &&
-                    atomicExch(tag + v, round) != round)
-                    next[atomicAdd(&tail, 1)] = v;
-            }
-        }
-        __syncthreads();
-        count = tail;
-        int* tmp = queue; queue = next; next = tmp;
-        __syncthreads();
-    }
+    relax<wide_rows>(g, source, distance, queue, next, tag, delta);
 
     for (unsigned v = threadIdx.x / lanes; v < g.n; v += blockDim.x / lanes) {
         // Discard the distance snapshot before accumulating Brandes dependencies.
-        if (wide_rows && lane == 0) delta[v] = 0.0;
+        if (lane == 0) delta[v] = 0.0;
         const double dv = __longlong_as_double(distance[v]);
         if (dv == CUDART_INF || v == source) continue;
         int incoming = 0;

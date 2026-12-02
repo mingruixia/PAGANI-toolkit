@@ -52,6 +52,20 @@ int main(int argc, char** argv) {
     mask.close();
     const QString appDir = tmp.filePath("PAGANI app");
 
+    const QString previewPath = tmp.filePath("preview");
+    CHECK(QDir().mkpath(previewPath));
+    CHECK(denseMatrixEstimate(previewPath).isEmpty());
+    QFile previewFile(QDir(previewPath).filePath("small.csr"));
+    CHECK(previewFile.open(QIODevice::WriteOnly));
+    // Four isolated, weighted nodes: five row offsets, zero columns and zero weights.
+    previewFile.write(QByteArray::fromHex("05000000") + QByteArray(28, char(0)));
+    previewFile.close();
+    CHECK(denseMatrixEstimate(previewPath).contains("64 bytes"));
+    CHECK(previewFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    previewFile.write(QByteArray::fromHex("05000000"));
+    previewFile.close();
+    CHECK(denseMatrixEstimate(previewPath).contains("unavailable"));
+
     Settings s;
     s.workingDir = tmp.filePath("data dir");
     s.maskFile = mask.fileName();
@@ -112,6 +126,124 @@ int main(int argc, char** argv) {
     n1.nodalEfficiency = true;
     cmds = buildCommands(n1, appDir);
     CHECK(cmds.size() == 2 && cmds[1].program.contains("ConvertNII"));
+
+    for (bool weighted : {false, true}) {
+        Settings eg;
+        eg.workingDir = s.workingDir;
+        eg.weighted = weighted;
+        eg.globalEfficiency = true;
+        const auto commands = buildCommands(eg, appDir);
+        CHECK(validate(eg).isEmpty());
+        CHECK(commands.size() == 1 && commands.first().args.last() == "e");
+        Settings restored;
+        const QString script = buildScript(eg, appDir);
+        CHECK(parseScript(script, restored, nullptr) && same(restored, eg));
+        QStringList lines = script.split("\r\n");
+        lines.removeAt(2);  // exercise command-based import without the settings comment
+        CHECK(parseScript(lines.join("\r\n"), restored, nullptr) && restored.globalEfficiency);
+        CHECK(!restored.nodalEfficiency && !restored.globalLp);
+    }
+
+    for (bool weighted : {false, true}) {
+        Settings paths = n1;
+        paths.weighted = weighted;
+        paths.globalEfficiency = paths.globalLp = paths.lambda = true;
+        paths.sparseWeightedPaths = true;
+        const auto commands = buildCommands(paths, appDir);
+        QStringList expected{networkDirectory(paths), paths.randomNetworks, "genl"};
+        if (weighted) expected << "--sparse";
+        CHECK(commands.size() == 2 && commands.first().args == expected);
+        CHECK(!commands.last().args.contains("--sparse"));
+        const QString script = buildScript(paths, appDir);
+        Settings restored;
+        CHECK(parseScript(script, restored, nullptr) && same(paths, restored));
+        QStringList lines = script.split("\r\n");
+        lines.removeAt(2);
+        CHECK(parseScript(lines.join("\r\n"), restored, nullptr));
+        CHECK(restored.sparseWeightedPaths == weighted && buildCommands(restored, appDir).first().args == expected);
+    }
+    Settings oldPaths;
+    CHECK(Settings::fromJson(R"({"weighted":true,"globalLp":true})", oldPaths) && !oldPaths.sparseWeightedPaths);
+    CHECK(!buildCommands(oldPaths, appDir).first().args.contains("--sparse"));
+
+    // Portable exports resolve paths at reload time, including scripts saved in the data folder.
+    Settings portable = s;
+    portable.workingDir = tmp.filePath("project/data");
+    portable.maskFile = tmp.filePath("project/masks/with % signs.nii");
+    const QString scriptFile = portable.workingDir + "/job.bat";
+    const QString portableText = buildScript(portable, appDir, "4242", scriptFile);
+    CHECK(isPortableScript(portableText.toUtf8()));
+    CHECK(!portableText.contains(tmp.path()) && portableText.contains("PAGANI_SEED=4242"));
+    const QString movedScript = tmp.filePath("moved/data/job.bat");
+    Settings moved;
+    QString importMessage;
+    CHECK(parseScript(portableText, moved, &importMessage, movedScript));
+    CHECK(QDir::fromNativeSeparators(moved.workingDir) == tmp.filePath("moved/data"));
+    CHECK(QDir::fromNativeSeparators(moved.maskFile) == tmp.filePath("moved/masks/with % signs.nii"));
+    QStringList plainPortable = portableText.split("\r\n");
+    plainPortable.removeAt(2);
+    CHECK(parseScript(plainPortable.join("\r\n"), moved, &importMessage, movedScript));
+    CHECK(!importMessage.contains("Ignored lines"));
+    CHECK(QDir::fromNativeSeparators(moved.workingDir) == tmp.filePath("moved/data"));
+    CHECK(QDir::fromNativeSeparators(moved.maskFile) == tmp.filePath("moved/masks/with % signs.nii"));
+    Settings metricOnly;
+    metricOnly.workingDir = portable.workingDir;
+    metricOnly.globalLp = true;
+    QStringList metricLines = buildScript(metricOnly, appDir, {}, scriptFile).split("\r\n");
+    metricLines.removeAt(2);
+    CHECK(parseScript(metricLines.join("\r\n"), moved, nullptr, movedScript));
+    CHECK(QDir::fromNativeSeparators(moved.workingDir) == tmp.filePath("moved/data"));
+#ifdef Q_OS_WIN
+    portable.maskFile = "Y:/other/mask.nii";
+    CHECK(buildScript(portable, "Z:/app", {}, "Z:/job.bat").isEmpty());
+#endif
+
+    Settings summarySettings;
+    summarySettings.workingDir = tmp.filePath("汇总 results");
+    const QString summaryDir = networkDirectory(summarySettings);
+    CHECK(QDir().mkpath(summaryDir));
+    const QString name = QStringLiteral("样本.01");
+    const QString stem = QDir(summaryDir).filePath(name);
+    auto put = [](const QString& path, const QByteArray& bytes) {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.flush();
+    };
+    const QString dest = tmp.filePath("summary.tsv");
+    QString summaryMessage;
+    CHECK(!exportNetworkSummary(summarySettings, dest, summaryMessage) && !QFileInfo::exists(dest));
+    CHECK(put(stem + ".csr", QByteArray::fromHex("05000000") + QByteArray(24, char(0))));
+    CHECK(put(stem + "_Lp.txt", "inf\n2.5\n"));
+    CHECK(put(stem + "_cp.txt", "0.125000\n0.75\n"));
+    CHECK(put(stem + "_leff.txt", "0.234567\n0.987654\n"));
+    CHECK(put(stem + "_leff_norm.txt", "3.2\n"));
+    CHECK(put(stem + "_assort.txt", "-0.375\n"));
+    CHECK(exportNetworkSummary(summarySettings, dest, summaryMessage));
+    QFile table(dest);
+    CHECK(table.open(QIODevice::ReadOnly));
+    const QByteArray expected = "network_file\tnodes\tglobal_efficiency\tLp\tundirected_edges\tdensity_pct\tmean_degree\tCp\tmean_local_efficiency\tassortativity\n\"" + name.toUtf8() + ".csr\"\t4\t\tinf\t0\t0\t0\t0.125000\t0.234567\t-0.375\n";
+    CHECK(table.readAll() == expected);
+    table.close();
+    CHECK(put(stem + "_assort.txt", "invalid\n"));
+    CHECK(!exportNetworkSummary(summarySettings, dest, summaryMessage) && summaryMessage.contains("_assort.txt"));
+    CHECK(put(stem + "_assort.txt", "nan\n"));
+    CHECK(QFile::remove(stem + "_leff.txt"));
+    CHECK(put(stem + "_global_efficiency.txt", "missing-value\n"));
+    CHECK(!exportNetworkSummary(summarySettings, dest, summaryMessage) && summaryMessage.contains("_global_efficiency.txt"));
+    CHECK(put(stem + "_global_efficiency.txt", "0\n"));
+    CHECK(put(stem + ".csr", QByteArray::fromHex("05000000")));
+    CHECK(!exportNetworkSummary(summarySettings, dest, summaryMessage) && summaryMessage.contains(".csr"));
+    CHECK(table.open(QIODevice::ReadOnly) && table.readAll() == expected);
+    table.close();
+
+    // One node has no possible pairs. One stored arc in a two-node graph has no undirected count.
+    CHECK(put(stem + ".csr", QByteArray::fromHex("02000000") + QByteArray(12, char(0))));
+    CHECK(exportNetworkSummary(summarySettings, dest, summaryMessage));
+    CHECK(table.open(QIODevice::ReadOnly) && table.readAll().endsWith("\t1\t0\tinf\t0\t0\t0\t0.125000\t\tnan\n"));
+    table.close();
+    CHECK(put(stem + ".csr", QByteArray::fromHex("030000000000000001000000010000000100000001000000")));
+    CHECK(exportNetworkSummary(summarySettings, dest, summaryMessage) && summaryMessage.contains("topology left blank"));
+    CHECK(table.open(QIODevice::ReadOnly) && table.readAll().endsWith("\t2\t0\tinf\t\t\t\t0.125000\t\tnan\n"));
+    table.close();
 
     // dependency validation
     Settings bad = n1;

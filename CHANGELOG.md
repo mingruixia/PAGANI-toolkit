@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Export observed global efficiency from the path-length CLI tools (flag `e`) and Qt.
+- Added opt-in `--sparse` to the weighted CUDA path-length tool for graphs that would require a large dense distance matrix. [Local validation](docs/GLOBAL_EFFICIENCY_SPARSE_LP.md)
+
 ## 3.0.0-rc.1 — 2026-11-21
 
 - Added `LocalEfficiency` for unweighted and weighted CSR networks. It

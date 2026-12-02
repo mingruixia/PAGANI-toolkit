@@ -33,7 +33,27 @@ Linux with glibc 2.28 or newer (RHEL/Rocky/Alma 8, Ubuntu 20.04, Debian 11 and
 newer) and an NVIDIA driver ≥ 525.60.13; no CUDA toolkit. The tools have the
 same names (without `.exe`), arguments and outputs as on Windows, in the same
 `exefiles/` and `exefiles_weighted/` folders; `example_pipeline.sh` is a
-complete example analysis. Use `CUDA_VISIBLE_DEVICES` or `PAGANI_GPU` to choose
+complete example analysis. Run it with the BOLD directory and mask:
+
+```sh
+bash /opt/PAGANI/example_pipeline.sh /data/study/bold /data/study/grey.nii.gz
+```
+
+After all tools succeed, the script uses Python 3.6+ to write
+`unweighted-summary.tsv` in the BOLD directory. Each network contributes
+one row. The default computes Lp and Cp and includes any other metric files
+already present. To compute all ten summary fields, use:
+
+```sh
+bash /opt/PAGANI/example_pipeline.sh --full /data/study/bold /data/study/grey.nii.gz
+```
+
+Full mode uses the same shortest-path run for Lp and global efficiency
+(`CUBFW_Lp` must support the `e` flag). It also computes observed mean local
+efficiency and degree assortativity. Both modes write the same summary path.
+With no arguments, the script uses the example paths shown above.
+
+Use `CUDA_VISIBLE_DEVICES` or `PAGANI_GPU` to choose
 the GPU on multi-GPU nodes.
 
 **Windows**: unzip `PAGANI-Toolkit-<version>-win64.zip` anywhere (no installation, no CUDA
@@ -146,6 +166,46 @@ another computer or later from a command prompt (all paths are quoted; the
 script stops at the first error). **Load Script…** restores all settings from a
 saved script; scripts of PAGANI 1.x/2.0 can also be loaded.
 
+Select **Use relative paths** beside **Save Script** to create a portable batch
+file. Save it on the same drive or network share as the toolkit, working folder
+and mask. Copy these together and preserve their relative layout. You can run
+the batch from any working directory or load it in the moved toolkit. With the
+option off, the GUI exports the usual absolute paths.
+
+### Export a network summary
+
+Select the working directory and **Network type**, then click **Export summary (TSV)**
+beside **Run**. Each CSR file in the selected `weighted` or `unweighted` subfolder
+contributes one row with its filename, node count, global efficiency and Lp,
+followed by `undirected_edges`, `density_pct` (0–100) and `mean_degree`.
+These counts assume a simple undirected graph with both directions stored, as
+produced by PAGANI. With N nodes and E undirected edges, density is
+100 × 2E/[N(N−1)] and mean degree is 2E/N, including isolated nodes.
+A single node has density zero. Weights do not affect these three columns.
+Only CSR dimensions are read. Imported graphs must already be symmetric;
+an odd entry count or one exceeding N(N−1) leaves the three cells blank.
+The table uses UTF-8 and preserves the numeric text from the result files.
+The final three columns are `Cp` (mean clustering coefficient, `_cp.txt`),
+`mean_local_efficiency` (observed mean, `_leff.txt`) and `assortativity`
+(`_assort.txt`; degree for unweighted graphs and strength for weighted graphs).
+Lp, Cp and mean local efficiency use the first line, which describes the observed
+network. Later random-network values and the separate normalized local efficiency
+file are excluded. A recorded `nan` is preserved as an undefined result. A missing metric file
+leaves a blank cell; an invalid header or unreadable result is reported before
+the destination is replaced. Export reads existing results without running metrics.
+
+On Linux, the package includes the same ten-column export as a standalone
+Python 3.6+ command (standard library only). Pass the working directory, select
+the network type explicitly, and provide the output filename. For example:
+
+```sh
+python3 /opt/PAGANI/export_summary.py /data/study --type weighted /data/study/weighted-summary.tsv
+```
+
+Use `--type unweighted` for the other subfolder. Each invocation summarizes
+all networks in the selected subfolder. A successful export replaces the
+specified TSV. A failed export returns a nonzero status and preserves the prior table.
+
 ## 4. Command-line tools
 
 All tools print their usage when started without arguments, return 0 on
@@ -199,7 +259,7 @@ sparsity thresholds).
 
 | tool | arguments | outputs per network |
 |---|---|---|
-| `CUBFW_Lp` (GPU) / `BFS_MulCPU` (CPU) | `dir n_random flags` — flags: `g` global Lp, `n` nodal efficiency, `l` lambda | `_Lp.txt` (Lp of the network, then of each random network), `_eff.nm`, `_lambda.txt` |
+| `CUBFW_Lp` (GPU) / `BFS_MulCPU` (CPU) | `dir n_random flags` — flags: `g` global Lp, `e` observed global efficiency, `n` nodal efficiency, `l` lambda | `_Lp.txt` (Lp of the network, then of each random network), `_eff.nm`, `_lambda.txt`, `_global_efficiency.txt` (one value; unreachable pairs contribute zero) |
 | `Cp` (unweighted) | `dir n_random flags` — `g` global, `n` nodal, `k` gamma | `_cp.txt`, `_cp.nm`, `_gamma.txt` |
 | `Cp` (weighted) | `dir n_random [type] flags` — type `1` Barrat, `2` Onnela (default) | as above |
 | `LocalEfficiency` (unweighted) | `dir n_random flags` with `g` for mean, `n` for nodal, and `r` for random-network normalization | `_leff.txt`, `_leff.nm`, `_leff_norm.txt` |
@@ -278,7 +338,10 @@ Definitions
   ratio of at least 1.10. Calibration times include current device setup and
   metric computation, excluding CSR I/O. Auto retries CPU once on CUDA resource
   failures. Explicit GPU and calibration runs report those failures.
-  Set PAGANI_BC_CACHE_DIR to choose a calibration directory.
+  Set `PAGANI_BC_CACHE_DIR` to a writable directory if the default cache
+  location is restricted. Calibration opens the pending cache record before
+  timing the two backends. An unusable cache location fails the calibration
+  and preserves any previous node result.
 - Run `exefiles_weighted/CUBC_GPU dir` for weighted betweenness on an NVIDIA
   GPU. The CPU and GPU commands write the same output names. Use separate
   output directories to retain both results. The GPU log reports the peak
@@ -355,6 +418,38 @@ fid = fopen('sub01_..._deg.nm'); n = fread(fid, 1, 'int32'); v = fread(fid, n, '
   breadth-first search of 512 sources at a time, which needs no distance
   matrix (CPU breadth-first search if the network does not fit in GPU memory).
   `BFS_MulCPU` always uses the CPU.
+- For a weighted network, select **Use sparse GPU for weighted shortest paths**
+  directly below **Characteristic path length (Lp)** in the Qt Global Metrics
+  panel. The checkbox appears when **Data → Network type** is **Weighted**.
+  Selecting a shortest-path metric enables it. When using existing weighted
+  CSR networks, the estimate below the checkbox shows the largest network's
+  dense float32 distance matrix (4 × nodes² bytes before tile padding). Batch
+  inputs are processed one at a time. GPU buffers and host streaming overhead
+  are additional. The estimate does not select a backend. On the command line,
+  append `--sparse` to the GPU command, for
+  example `CUBFW_Lp dir 0 gen --sparse`. The setting covers Lp, global and nodal
+  efficiency, and the Lp step of lambda and sigma. The exported script records
+  the choice. The sparse algorithm keeps the CSR graph and one distance vector
+  per active source on the GPU. Its log reports the batch size and allocated
+  device-buffer bytes. For symmetric positive-weight graphs averaging at least
+  32 outgoing entries per node, the sparse backend can switch each round
+  between pushing from improved nodes and gathering into nodes whose distance
+  could still decrease. Its log shows `traversal=push-pull` when eligible.
+  Other graphs use `traversal=push`. Speed depends on the topology. Leaving the
+  option unchecked selects Floyd–Warshall for weighted graphs.
+  For positive-weight voxel networks of about 144,000–146,000 nodes, consider
+  the sparse option to keep GPU memory use low. On an RTX 3080 Ti it used
+  1.38–1.48 GB of algorithm buffers. At mean degree 100 it ran
+  1.30–1.81× as fast as 32-thread CPU Dijkstra in two participants.
+  At mean degree 50 it ran 1.44× as fast in one participant.
+  These single-run timings compare the sparse GPU with CPU. The default
+  dense GPU algorithm was not timed on these full masks. [Benchmark results](GLOBAL_EFFICIENCY_SPARSE_LP.md)
+- Select **Global efficiency** in the Qt Global Metrics panel, or add `e`
+  to the path-length output flags. The file contains one double-precision
+  value for the observed network. Inverse distances are averaged over all
+  ordered pairs of distinct nodes. The value is zero for an edgeless graph
+  or a single node. Selecting Lp or nodal efficiency alongside it shares
+  the same shortest-path calculation.
 - Random networks multiply the cost of Lp, Cp and modularity by (1 + n_random).
   They are generated several at a time on all CPU threads (each needs about
   50 bytes per edge of working memory; the tools use at most ~3 GB for this).
@@ -379,7 +474,7 @@ fid = fopen('sub01_..._deg.nm'); n = fread(fid, 1, 'int32'); v = fread(fid, n, '
 | *have the same subject name* | the working directory contains the same subject twice (e.g. `sub01.nii` and `sub01.nii.gz`); keep only one |
 | *contains NaN or Inf values inside the mask* | use a mask that excludes voxels without signal, or replace NaN by 0 and exclude those voxels from the mask |
 | *not enough host memory for the distance matrix* | use `BFS_MulCPU` for Lp, or fewer nodes |
-| *… voxels have a constant time series* | check the mask/brain coverage; these nodes are isolated |
+| *… voxels have a constant time series* | overlay the mask on the BOLD image and inspect temporal variance within the mask. If it includes background or voxels outside functional coverage, correct the mask and rebuild the networks. With a positive correlation cutoff these voxels are isolated |
 | *skip …: …_modu.nm not found* | run a modularity tool before `PC_CPU` |
 
 Please report problems at <https://github.com/mingruixia/PAGANI-toolkit/issues>.

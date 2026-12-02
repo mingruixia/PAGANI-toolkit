@@ -9,6 +9,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGroupBox>
+#include <QPixmap>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -66,6 +68,32 @@ public:
     }
 };
 
+static int runWindow(MainWindow& window, WorkflowMessageFilter& messages);
+
+static int sparsePathsWorkflow(const QString& workDir, const QString& scriptPath, bool portable = false) {
+    WorkflowMessageFilter messages;
+    qApp->installEventFilter(&messages);
+    pagani_gui::Settings initial;
+    initial.workingDir = workDir;
+    initial.maskFile = workDir + "/mask.nii";
+    initial.weighted = true;
+    initial.globalEfficiency = initial.globalLp = initial.nodalEfficiency = true;
+    QSettings().setValue("lastSettings", initial.toJson());
+    MainWindow window;
+    window.show();
+    auto* sparse = window.findChild<QCheckBox*>("sparseWeightedPaths");
+    if (!sparse || !sparse->isEnabled() || sparse->isChecked()) return 31;
+    auto* relative = window.findChild<QCheckBox*>("relativeScript");
+    if (!relative) return 32;
+    relative->setChecked(portable);
+    sparse->click();
+    if (!chooseFile(window, "saveScript", scriptPath)) return 32;
+    relative->setChecked(!portable);
+    sparse->click();
+    if (!chooseFile(window, "loadScript", scriptPath) || !sparse->isChecked() || relative->isChecked() != portable) return 33;
+    return runWindow(window, messages);
+}
+
 static int localEfficiencyWorkflow(const QString& settingsPath, const QString& scriptPath) {
     WorkflowMessageFilter messages;
     qApp->installEventFilter(&messages);
@@ -111,6 +139,10 @@ static int localEfficiencyWorkflow(const QString& settingsPath, const QString& s
 
     if (qEnvironmentVariableIsSet("PAGANI_TEST_CLEAR_SEED_AFTER_EXPORT")) qunsetenv("PAGANI_SEED");
     std::fprintf(stderr, "Restored exported settings.\n");
+    return runWindow(window, messages);
+}
+
+static int runWindow(MainWindow& window, WorkflowMessageFilter& messages) {
     auto* log = window.findChild<QPlainTextEdit*>();
     if (!log) return 24;
     messages.dismissed = false;
@@ -149,8 +181,44 @@ int main(int argc, char** argv) {
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
     const auto args = app.arguments();
+    if (args.size() == 5 && args[1] == "--export-summary") {
+        pagani_gui::Settings s;
+        s.workingDir = args[3];
+        s.weighted = args[2] == "weighted";
+        QSettings().setValue("lastSettings", s.toJson());
+        MainWindow exportWindow;
+        exportWindow.show();
+        return chooseFile(exportWindow, "exportSummary", args[4]) && QFileInfo::exists(args[4]) ? 0 : 46;
+    }
+    if (args.size() == 4 && args[1] == "--portable-path-workflow")
+        return sparsePathsWorkflow(args[2], args[3], true);
+    if (args.size() == 3 && args[1] == "--load-run") {
+        WorkflowMessageFilter messages;
+        qApp->installEventFilter(&messages);
+        MainWindow loaded;
+        loaded.show();
+        if (!chooseFile(loaded, "loadScript", args[2])) return 35;
+        return runWindow(loaded, messages);
+    }
+    if (args.size() == 4 && args[1] == "--sparse-path-workflow")
+        return sparsePathsWorkflow(args[2], args[3]);
     if (args.size() == 4 && args[1] == "--local-efficiency-workflow")
         return localEfficiencyWorkflow(args[2], args[3]);
+    if (args.size() == 3 && args[1] == "--matrix-preview") {
+        pagani_gui::Settings s;
+        s.workingDir = args[2];
+        s.weighted = true;
+        QSettings().setValue("lastSettings", s.toJson());
+        MainWindow preview;
+        auto* label = preview.findChild<QLabel*>("denseMatrixEstimate");
+        auto* network = preview.findChild<QComboBox*>("networkType");
+        if (!label || !network || label->isHidden()) return 40;
+        std::puts(label->text().toUtf8().constData());
+        network->setCurrentIndex(0);
+        if (!label->isHidden()) return 41;
+        network->setCurrentIndex(1);
+        return label->isHidden() ? 42 : 0;
+    }
     MainWindow window;
     auto* type = window.findChild<QComboBox*>("networkType");
     auto* bc = window.findChild<QCheckBox*>("betweenness");
@@ -169,13 +237,32 @@ int main(int argc, char** argv) {
 
     pagani_gui::Settings stored;
     stored.weighted = true;
+    stored.globalEfficiency = true;
     stored.assortativity = true;
     stored.richClub = true;
     stored.randomNetworks = "7";
     stored.richClubMax = "12";
     QSettings().setValue("lastSettings", stored.toJson());
     MainWindow restored;
+    auto* globalEfficiency = restored.findChild<QCheckBox*>("globalEfficiency");
+    if (!globalEfficiency || !globalEfficiency->isChecked()) return 25;
     auto* restoredType = restored.findChild<QComboBox*>("networkType");
+    auto* sparse = restored.findChild<QCheckBox*>("sparseWeightedPaths");
+    if (!restoredType || !sparse || sparse->isHidden() || sparse->isChecked() || !sparse->isEnabled()) return 26;
+    globalEfficiency->setChecked(false);
+    if (sparse->isEnabled()) return 27;
+    globalEfficiency->setChecked(true);
+    sparse->click();
+    restoredType->setCurrentIndex(0);
+    restored.show();
+    if (!sparse->isHidden() || sparse->isEnabled()) return 28;
+    restoredType->setCurrentIndex(1);
+    if (!sparse->isVisible() || !sparse->isChecked() || !sparse->isEnabled()) return 29;
+    const auto panelImage = qEnvironmentVariable("PAGANI_TEST_SPARSE_PANEL_PNG");
+    if (!panelImage.isEmpty()) {
+        auto* panel = qobject_cast<QGroupBox*>(sparse->parentWidget());
+        if (!panel || panel->title() != "Global Metrics" || !panel->grab().save(panelImage)) return 30;
+    }
     auto* assortativity = restored.findChild<QCheckBox*>("assortativity");
     auto* richClub = restored.findChild<QCheckBox*>("richClub");
     auto* rule = restored.findChild<QLabel*>("richClubRule");

@@ -1,18 +1,28 @@
 #include "pipeline.hpp"
 
 #include <QDir>
+#include <QDataStream>
+#include <QFile>
+#include <QSaveFile>
+#include <QLocale>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <cstring>
+#include <limits>
 
 namespace pagani_gui {
 
 namespace {
 
 const char* kSettingsTag = "rem PAGANI-SETTINGS ";
+const char* kPortableTag = "rem PAGANI-PORTABLE 1";
+const char* kRelativeTag = "rem PAGANI-RELATIVE-SETTINGS ";
+const char* kPushScriptDir = "pushd \"%~dp0\" || exit /b 1";
+const char* kSaveCodePage = "for /f \"tokens=2 delims=:\" %%C in ('chcp') do set \"PAGANI_SCRIPT_CP=%%C\"";
+const char* kRestoreCodePage = "if defined PAGANI_SCRIPT_CP chcp %PAGANI_SCRIPT_CP% >nul";
 
 QString exeName(const QString& base) {
 #ifdef Q_OS_WIN
@@ -58,7 +68,9 @@ QString Settings::toJson() const {
     o["groupNetwork"] = groupNetwork;
     o["fisherAverage"] = fisherAverage;
     o["saveCorMatrix"] = saveCorMatrix;
+    o["globalEfficiency"] = globalEfficiency;
     o["globalLp"] = globalLp;
+    o["sparseWeightedPaths"] = sparseWeightedPaths;
     o["globalCp"] = globalCp;
     o["scaleLocalEfficiencyWeights"] = scaleLocalEfficiencyWeights;
     o["normalizedLocalEfficiency"] = normalizedLocalEfficiency;
@@ -102,7 +114,9 @@ bool Settings::fromJson(const QString& json, Settings& s) {
     t.groupNetwork = o["groupNetwork"].toBool();
     t.fisherAverage = o["fisherAverage"].toBool();
     t.saveCorMatrix = o["saveCorMatrix"].toBool();
+    t.globalEfficiency = o["globalEfficiency"].toBool();
     t.globalLp = o["globalLp"].toBool();
+    t.sparseWeightedPaths = o["sparseWeightedPaths"].toBool();
     t.globalCp = o["globalCp"].toBool();
     t.scaleLocalEfficiencyWeights = o["scaleLocalEfficiencyWeights"].toBool();
     t.normalizedLocalEfficiency = o["normalizedLocalEfficiency"].toBool();
@@ -143,6 +157,132 @@ QString networkDirectory(const Settings& s) {
     return QDir::toNativeSeparators(QDir(s.workingDir).filePath(s.weighted ? "weighted" : "unweighted"));
 }
 
+struct CsrDimensions {
+    quint32 nodes = 0;
+    quint32 entries = 0;  // two stored entries per undirected edge
+};
+
+// Read the dimensions and boundary offsets without loading the CSR arrays.
+static CsrDimensions readCsrDimensions(const QString& path, bool requireWeights) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    QDataStream in(&file);
+    in.setByteOrder(QDataStream::LittleEndian);
+    qint32 rows = 0;
+    quint32 first = 0, last = 0, edges = 0, weights = 0;
+    in >> rows >> first;
+    if (rows < 2 || first != 0 || !file.seek(4LL * rows)) return {};
+    in >> last >> edges;
+    const qint64 weightOffset = 8LL + 4LL * rows + 4LL * edges;
+    if (last != edges || in.status() != QDataStream::Ok) return {};
+    const CsrDimensions dimensions{quint32(rows - 1), edges};
+    if (!requireWeights && file.size() == weightOffset) return dimensions;
+    if (file.size() != weightOffset + 4 + 4LL * edges || !file.seek(weightOffset)) return {};
+    in >> weights;
+    return in.status() == QDataStream::Ok && weights == edges ? dimensions : CsrDimensions{};
+}
+
+QString denseMatrixEstimate(const QString& weightedDirectory) {
+    const QDir dir(weightedDirectory);
+    const auto files = dir.entryList({"*.csr"}, QDir::Files | QDir::Hidden | QDir::CaseSensitive);
+    if (files.isEmpty()) return {};
+    quint32 largest = 0;
+    for (const QString& name : files) {
+        const auto nodes = readCsrDimensions(dir.filePath(name), true).nodes;
+        if (!nodes) return "Dense matrix estimate unavailable. Check the weighted CSR header in " + name;
+        largest = qMax(largest, nodes);
+    }
+    const quint64 bytes = 4ULL * largest * largest;
+    const QLocale english(QLocale::English, QLocale::UnitedStates);
+    const auto amount = bytes <= quint64(std::numeric_limits<qint64>::max())
+            ? english.formattedDataSize(qint64(bytes), 2, QLocale::DataSizeSIFormat)
+            : english.toString(double(bytes) / 1e18, 'f', 2) + " EB";
+    const auto which = files.size() == 1 ? QString("Network") : QString("Largest of %1 networks").arg(files.size());
+    return QString("%1 (%2 nodes) — dense matrix before padding: %3")
+            .arg(which, english.toString(largest), amount);
+}
+
+// Random-network results, when present, follow the observed value on later lines.
+static bool observedValue(const QString& path, QByteArray& value) {
+    value.clear();
+    if (!QFileInfo::exists(path)) return true;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    value = file.readLine().trimmed();
+    bool ok = false;
+    value.toDouble(&ok);
+    return ok && file.error() == QFileDevice::NoError;
+}
+
+bool exportNetworkSummary(const Settings& s, const QString& destination, QString& message) {
+    const QDir dir(networkDirectory(s));
+    const auto files = dir.entryList({"*.csr"}, QDir::Files | QDir::Hidden | QDir::CaseSensitive, QDir::Name);
+    if (s.workingDir.trimmed().isEmpty() || files.isEmpty()) {
+        message = "No .csr networks found in " + dir.path();
+        return false;
+    }
+    if (!destination.endsWith(".tsv", Qt::CaseInsensitive)) {
+        message = "Choose a filename ending in .tsv.";
+        return false;
+    }
+    QSaveFile table(destination);
+    const QByteArray header = "network_file\tnodes\tglobal_efficiency\tLp\tundirected_edges\tdensity_pct\tmean_degree\tCp\tmean_local_efficiency\tassortativity\n";
+    if (!table.open(QIODevice::WriteOnly) || table.write(header) != header.size()) {
+        message = table.errorString();
+        return false;
+    }
+    int missing = 0;
+    int incompatibleCounts = 0;
+    for (const QString& name : files) {
+        const auto dimensions = readCsrDimensions(dir.filePath(name), s.weighted);
+        const auto nodes = dimensions.nodes;
+        if (!nodes) {
+            message = "Cannot read the network header: " + dir.filePath(name);
+            return false;
+        }
+        const QString stem = dir.filePath(QFileInfo(name).completeBaseName());
+        QByteArray efficiency, lp, cp, localEfficiency, assortativity;
+        for (auto field : {qMakePair(QStringLiteral("_global_efficiency.txt"), &efficiency),
+                           qMakePair(QStringLiteral("_Lp.txt"), &lp),
+                           qMakePair(QStringLiteral("_cp.txt"), &cp),
+                           qMakePair(QStringLiteral("_leff.txt"), &localEfficiency),
+                           qMakePair(QStringLiteral("_assort.txt"), &assortativity)}) {
+            if (!observedValue(stem + field.first, *field.second)) {
+                message = "Cannot read the observed value from " + stem + field.first;
+                return false;
+            }
+            if (field.second->isEmpty()) ++missing;
+        }
+        const QByteArray filename = '"' + name.toUtf8().replace("\"", "\"\"") + '"';
+        const quint64 possible = quint64(nodes) * (nodes - 1);
+        const quint32 entries = dimensions.entries;
+        QByteArray topology = "\t\t";
+        if (entries % 2 == 0 && entries <= possible) {
+            const double densityPct = possible ? 100.0 * entries / possible : 0.0;
+            const double meanDegree = double(entries) / nodes;
+            topology = QByteArray::number(entries / 2) + '\t' + QByteArray::number(densityPct, 'g', 17)
+                     + '\t' + QByteArray::number(meanDegree, 'g', 17);
+        } else {
+            ++incompatibleCounts;
+        }
+        const QByteArray row = filename + '\t' + QByteArray::number(nodes) + '\t' + efficiency + '\t' + lp
+                             + '\t' + topology + '\t' + cp + '\t' + localEfficiency + '\t' + assortativity + '\n';
+        if (table.write(row) != row.size()) {
+            message = table.errorString();
+            return false;
+        }
+    }
+    if (!table.commit()) {
+        message = table.errorString();
+        return false;
+    }
+    message = QString("Exported %1 network(s) to %2").arg(files.size()).arg(destination);
+    if (missing) message += QString(" (%1 missing metric value(s) left blank)").arg(missing);
+    if (incompatibleCounts)
+        message += QString(" (%1 network(s) with counts incompatible with an undirected graph; topology left blank)").arg(incompatibleCounts);
+    return true;
+}
+
 // -------------------------------------------------------------- validation
 static bool anyNodal(const Settings& s) {
     return s.nodalEfficiency || s.nodalLocalEfficiency || s.betweenness || s.nodalCp || s.degree ||
@@ -154,7 +294,7 @@ static bool needsRandom(const Settings& s) {
 }
 
 static bool anyMetric(const Settings& s) {
-    return s.globalLp || s.globalCp || s.globalLocalEfficiency || s.assortativity || s.richClub ||
+    return s.globalEfficiency || s.globalLp || s.globalCp || s.globalLocalEfficiency || s.assortativity || s.richClub ||
            needsRandom(s) || anyNodal(s);
 }
 
@@ -238,13 +378,15 @@ QVector<Command> buildCommands(const Settings& s, const QString& appDir) {
         c.args << thresholdValues(s.thresholds);
         cmds << c;
     }
-    if (s.globalLp || s.nodalEfficiency || s.lambda || s.sigma) {
+    if (s.globalEfficiency || s.globalLp || s.nodalEfficiency || s.lambda || s.sigma) {
         QString f;
         if (s.globalLp) f += 'g';
+        if (s.globalEfficiency) f += 'e';
         if (s.nodalEfficiency) f += 'n';
         if (s.lambda || s.sigma) f += 'l';
-        cmds << Command{"Characteristic path length / nodal efficiency", toolPath(appDir, w, "CUBFW_Lp"),
-                        {net, (s.lambda || s.sigma) ? nrand : "0", f}};
+        QStringList args{net, (s.lambda || s.sigma) ? nrand : "0", f};
+        if (w && s.sparseWeightedPaths) args << "--sparse";
+        cmds << Command{"Path length / efficiency", toolPath(appDir, w, "CUBFW_Lp"), args};
     }
     if (s.globalCp || s.nodalCp || s.gamma || s.sigma) {
         QString f;
@@ -307,27 +449,62 @@ QString newRandomSeed() {
     return QString::number(QRandomGenerator::system()->generate64() >> 1);
 }
 
-QString buildScript(const Settings& s, const QString& appDir, const QString& seed) {
+bool isPortableScript(const QByteArray& bytes) {
+    const int first = bytes.indexOf('\n');
+    if (first < 0) return false;
+    const int second = bytes.indexOf('\n', first + 1);
+    return bytes.mid(first + 1, second < 0 ? -1 : second - first - 1).trimmed() == kPortableTag;
+}
+
+static QString relativePath(const QDir& base, const QString& path) {
+    if (path.isEmpty()) return {};
+    return base.relativeFilePath(QFileInfo(path).absoluteFilePath());
+}
+
+QString buildScript(const Settings& s, const QString& appDir, const QString& seed,
+                    const QString& relativeToScript) {
+    const bool portable = !relativeToScript.isEmpty();
+    const QDir base = QFileInfo(relativeToScript).absoluteDir();
+    Settings paths = s;
+    if (portable) {
+        paths.workingDir = relativePath(base, s.workingDir);
+        paths.maskFile = relativePath(base, s.maskFile);
+        if (QDir::isAbsolutePath(relativePath(base, appDir)) || QDir::isAbsolutePath(paths.workingDir) ||
+            QDir::isAbsolutePath(paths.maskFile)) return {};
+    }
     QString out;
     out += "@echo off\r\n";
-    out += "rem PAGANI Toolkit analysis script (generated by the PAGANI GUI)\r\n";
-    out += kSettingsTag + s.toJson() + "\r\n";
+    if (portable) {
+        out += QString::fromLatin1(kPortableTag) + "\r\n";
+        out += QString::fromLatin1(kRelativeTag) + QString::fromLatin1(paths.toJson().toUtf8().toBase64()) + "\r\n";
+        out += "setlocal EnableExtensions DisableDelayedExpansion\r\n";
+        out += QString::fromLatin1(kPushScriptDir) + "\r\n";
+        out += "set \"PAGANI_SCRIPT_CP=\"\r\n";
+        out += QString::fromLatin1(kSaveCodePage) + "\r\nchcp 65001 >nul\r\n";
+    } else {
+        out += "rem PAGANI Toolkit analysis script (generated by the PAGANI GUI)\r\n";
+        out += kSettingsTag + s.toJson() + "\r\n";
+    }
     if (!seed.isEmpty() && usesRandomNetworks(s)) {
         out += "rem one seed for all tools that analyse random networks\r\n";
-        out += "setlocal\r\n";
+        if (!portable) out += "setlocal\r\n";
         out += "if not defined PAGANI_SEED set \"PAGANI_SEED=" + seed + "\"\r\n";
     }
     out += s.weighted ? "echo weightednetworks\r\n" : "echo unweightednetworks\r\n";
-    for (const Command& c : buildCommands(s, appDir)) {
+    for (const Command& c : buildCommands(paths, appDir)) {
         out += "\r\necho ==== " + c.title + "\r\n";
         QStringList parts;
-        parts << quoteArg(c.program);
-        for (const QString& a : c.args) parts << quoteArg(a);
+        auto argument = [portable](QString value) {
+            return portable ? '"' + value.replace('%', "%%") + '"' : quoteArg(value);
+        };
+        parts << argument(portable ? QDir::toNativeSeparators(relativePath(base, c.program)) : c.program);
+        for (const QString& a : c.args) parts << argument(a);
         out += parts.join(' ') + "\r\n";
         out += "if errorlevel 1 goto failed\r\n";
     }
-    out += "\r\necho PAGANI: all steps finished.\r\ngoto :eof\r\n";
-    out += ":failed\r\necho PAGANI: a step failed, see the messages above.\r\nexit /b 1\r\n";
+    const QString cleanup = portable ? QString::fromLatin1(kRestoreCodePage) + "\r\npopd\r\n" : QString();
+    out += "\r\necho PAGANI: all steps finished.\r\n" + cleanup + (portable ? "exit /b 0\r\n" : "goto :eof\r\n");
+    out += ":failed\r\necho PAGANI: a step failed, see the messages above.\r\n" + cleanup + "exit /b 1\r\n";
     return out;
 }
 
@@ -358,10 +535,30 @@ static QString stripNetworkFolder(const QString& dir) {
     return QDir::toNativeSeparators(d);
 }
 
-bool parseScript(const QString& text, Settings& out, QString* message) {
+bool parseScript(const QString& text, Settings& out, QString* message, const QString& scriptPath) {
     const QStringList lines = text.split(QRegularExpression("\\r?\\n"));
+    const bool portable = lines.value(1).trimmed() == kPortableTag;
+    if (portable && scriptPath.isEmpty()) {
+        if (message) *message = "The script location is required to restore relative paths.";
+        return false;
+    }
+    auto resolvePaths = [&](Settings& s) {
+        const QDir base = QFileInfo(scriptPath).absoluteDir();
+        for (QString* path : {&s.workingDir, &s.maskFile}) {
+            if (!path->isEmpty())
+                *path = QDir::toNativeSeparators(QDir::cleanPath(base.absoluteFilePath(QDir::fromNativeSeparators(*path))));
+        }
+    };
     for (const QString& l : lines) {
-        if (l.startsWith(kSettingsTag)) {
+        if (portable && l.startsWith(kRelativeTag)) {
+            const QByteArray json = QByteArray::fromBase64(l.mid(int(strlen(kRelativeTag))).toLatin1());
+            if (Settings::fromJson(QString::fromUtf8(json), out)) {
+                resolvePaths(out);
+                if (message) *message = "Settings restored relative to the script folder.";
+                return true;
+            }
+        }
+        if (!portable && l.startsWith(kSettingsTag)) {
             if (Settings::fromJson(l.mid(static_cast<int>(strlen(kSettingsTag))), out)) {
                 if (message) *message = "Settings restored from a PAGANI 2.1 script.";
                 return true;
@@ -383,7 +580,11 @@ bool parseScript(const QString& text, Settings& out, QString* message) {
             line.startsWith("if not defined PAGANI_SEED set ", Qt::CaseInsensitive) ||
             line.startsWith(":") || line.startsWith("exit") || line.startsWith("pause", Qt::CaseInsensitive))
             continue;
+        if (portable && (line == kPushScriptDir || line == kSaveCodePage || line == kRestoreCodePage ||
+                         line == "setlocal EnableExtensions DisableDelayedExpansion" || line == "popd" ||
+                         line == "chcp 65001 >nul" || line == "set \"PAGANI_SCRIPT_CP=\"")) continue;
         QStringList t = splitCommandLine(line);
+        if (portable) for (QString& arg : t) arg.replace("%%", "%");
         if (t.isEmpty()) continue;
         if (t[0].compare("echo", Qt::CaseInsensitive) == 0) {
             if (t.size() > 1 && t[1] == "unweightednetworks") marker = 0;
@@ -423,6 +624,11 @@ bool parseScript(const QString& text, Settings& out, QString* message) {
             if (s.workingDir.isEmpty()) s.workingDir = stripNetworkFolder(a[0]);
             QString f = flags(2);
             if (f == "b") f = "gn";
+            if (name == "cubfw_lp" && a.value(3) == "--sparse" && marker != 0) {
+                s.sparseWeightedPaths = true;
+                marker = 1;
+            }
+            s.globalEfficiency |= f.contains('e');
             s.globalLp |= f.contains('g');
             s.nodalEfficiency |= f.contains('n');
             s.lambda |= f.contains('l');
@@ -491,6 +697,7 @@ bool parseScript(const QString& text, Settings& out, QString* message) {
     s.weighted = marker == 1;
     if (s.maskThreshold.isEmpty()) s.maskThreshold = "0.2";
     if (s.randomNetworks.isEmpty()) s.randomNetworks = "10";
+    if (portable) resolvePaths(s);
     out = s;
     if (message) {
         *message = "Settings reconstructed from an older PAGANI script.";

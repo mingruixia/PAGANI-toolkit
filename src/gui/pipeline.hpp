@@ -27,7 +27,9 @@ struct Settings {
     bool saveCorMatrix = false;    // standard construction only
 
     // global metrics
+    bool globalEfficiency = false;
     bool globalLp = false;
+    bool sparseWeightedPaths = false;
     bool globalCp = false;
     bool globalLocalEfficiency = false;
     bool normalizedLocalEfficiency = false;
@@ -69,6 +71,8 @@ QString toolDirectory(const QString& appDir, bool weighted);
 QString toolPath(const QString& appDir, bool weighted, const QString& name);
 // Folder holding the .csr networks for the current settings.
 QString networkDirectory(const Settings& s);
+QString denseMatrixEstimate(const QString& weightedDirectory);
+bool exportNetworkSummary(const Settings& s, const QString& destination, QString& message);
 
 // Validate settings; returns an empty list when everything is fine.
 QStringList validate(const Settings& s);
@@ -87,12 +91,14 @@ QString newRandomSeed();
 // comment so that the GUI can restore them exactly).  With a non-empty
 // `seed`, the script sets PAGANI_SEED to it (unless it is already set), so
 // re-running the script reproduces the random networks.
-QString buildScript(const Settings& s, const QString& appDir, const QString& seed = QString());
+QString buildScript(const Settings& s, const QString& appDir, const QString& seed = QString(),
+                    const QString& relativeToScript = QString());
+bool isPortableScript(const QByteArray& bytes);
 
 // Restore settings from a script written by PAGANI 2.1, or reconstruct them
 // from the commands of a PAGANI 1.x/2.0 script.  Returns false and a message
 // when the script cannot be interpreted.
-bool parseScript(const QString& text, Settings& out, QString* message);
+bool parseScript(const QString& text, Settings& out, QString* message, const QString& scriptPath = QString());
 
 // Split a command line honouring double quotes.
 QStringList splitCommandLine(const QString& line);

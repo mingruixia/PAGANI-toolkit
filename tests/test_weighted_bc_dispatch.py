@@ -39,3 +39,19 @@ def test_auto_fallback_and_strict_gpu(tmp_path):
     assert bad.returncode == 1 and "positive finite" in bad.stderr
     assert output.read_bytes() == before
     assert not list(tmp_path.glob("*.tmp.*"))
+
+
+def test_calibration_cache_path_error_preserves_result(tmp_path):
+    ref.write_csr(tmp_path / "a.csr", [[0, 1], [1, 0]], True)
+    output = tmp_path / "a_bc.nm"
+    ref.run("CUBC_GPU", True, tmp_path, "--backend", "cpu")
+    previous = output.read_bytes()
+    blocked = tmp_path / "cache"
+    blocked.write_text("existing file")
+    result = ref.run("CUBC_GPU", True, tmp_path, "--backend", "calibrate", check=False,
+                     env={"PAGANI_BC_CACHE_DIR": str(blocked)})
+    assert result.returncode == 1
+    assert str(blocked) in result.stderr and "PAGANI_BC_CACHE_DIR" in result.stderr
+    assert "Weighted BC CUDA buffer peak" not in result.stdout
+    assert output.read_bytes() == previous
+    assert blocked.read_text() == "existing file"

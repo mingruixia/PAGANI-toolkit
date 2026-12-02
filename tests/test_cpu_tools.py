@@ -142,9 +142,10 @@ def test_random_networks_shared(tmp_path):
 @pytest.mark.parametrize("tool", ["BFS_MulCPU"])
 def test_efficiency(tmp_path, graph, weighted, tool):
     d, f = make_dir(tmp_path, graph, weighted)
-    R.run(tool, weighted, d, 3, "gnl")
+    R.run(tool, weighted, d, 3, "genl")
     lp_ref, nodal_ref = R.efficiency(graph, weighted)
     np.testing.assert_allclose(R.read_nm(stem(f) + "_eff.nm"), nodal_ref, rtol=1e-5, atol=1e-7)
+    assert R.read_first_number(stem(f) + "_global_efficiency.txt") == pytest.approx(np.mean(nodal_ref))
     vals = [float(x) for x in open(stem(f) + "_Lp.txt").read().split()]
     assert vals[0] == pytest.approx(lp_ref, rel=1e-5)
     assert len(vals) == 4

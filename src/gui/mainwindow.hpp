@@ -30,6 +30,7 @@ private slots:
     void browseWorkingDir();
     void browseMask();
     void saveScript();
+    void exportSummary();
     void loadScript();
     void run();
     void stop();
@@ -40,6 +41,7 @@ private slots:
 
 private:
     void buildUi();
+    void updateMatrixEstimate();
     pagani_gui::Settings settings() const;
     void applySettings(const pagani_gui::Settings& s);
     bool checkSettings(const pagani_gui::Settings& s);
@@ -67,6 +69,9 @@ private:
     QCheckBox* saveCormat_;
     // global
     QCheckBox* globalLp_;
+    QCheckBox* globalEfficiency_;
+    QCheckBox* sparseWeightedPaths_;
+    QLabel* matrixEstimate_;
     QCheckBox* globalCp_;
     QCheckBox* globalLocalEfficiency_;
     QCheckBox* normalizedLocalEfficiency_;
@@ -95,9 +100,11 @@ private:
     QCheckBox* participation_;
     // run
     QLineEdit* scriptPath_;
+    QCheckBox* relativeScript_;
     QPushButton* runButton_;
     QPushButton* stopButton_;
     QPushButton* saveButton_;
+    QPushButton* summaryButton_;
     QPushButton* loadButton_;
     QPlainTextEdit* log_;
     QProgressBar* progress_;

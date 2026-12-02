@@ -1,7 +1,7 @@
 // Shared driver for the characteristic path length tools
 // (CUBFW_Lp.exe on GPU, BFS_MulCPU.exe on CPU).
 //   tool dir_for_csr num_of_random_networks flags
-//   flags: any combination of g (global Lp), n (nodal efficiency),
+//   flags: any combination of g (global Lp), e (global efficiency), n (nodal efficiency),
 //          l (lambda = Lp / Lp_random); "b" is accepted as "gn" (PAGANI 1.x)
 // Outputs: <network>_eff.nm, <network>_Lp.txt, <network>_lambda.txt
 #pragma once
@@ -21,13 +21,13 @@ using EfficiencyFn = std::function<EfficiencyResult(const Csr&)>;
 inline int lp_main(const char* tool, int argc, char** argv, const EfficiencyFn& compute) {
     return run_tool(tool, argc, argv, [&](int argc, char** argv) {
         if (argc != 4)
-            throw UsageError(std::string(tool) + " dir_for_csr num_of_random_networks flags(g|n|l combination)\n"
+            throw UsageError(std::string(tool) + " dir_for_csr num_of_random_networks flags(g|e|n|l combination)\n"
                              "  e.g. " + tool + " d:\\data\\unweighted 10 gnl");
         const std::string dir = argv[1];
         const int nrand = parse_random_count(argv[2]);
         std::string fl = argv[3];
         if (fl == "b") fl = "gn";
-        auto flags = parse_flags(fl, "gnl", "output flags");
+        auto flags = parse_flags(fl, "genl", "output flags");
         const bool want_g = flags.count('g'), want_n = flags.count('n'), want_l = flags.count('l');
         if (want_l && nrand == 0) throw UsageError("lambda (l) requires at least one random network");
 
@@ -42,6 +42,14 @@ inline int lp_main(const char* tool, int argc, char** argv, const EfficiencyFn& 
                       << "  (" << fmt6(t.seconds()) << " s)" << std::endl;
             if (r.isolated) std::cout << "isolated nodes: " << r.isolated << std::endl;
             if (!r.connected) std::cout << "note: the network is not connected (Lp computed as harmonic mean)" << std::endl;
+            if (flags.count('e')) {
+                const auto path = stem + "_global_efficiency.txt";
+                std::ofstream out(path);
+                out << std::setprecision(std::numeric_limits<double>::max_digits10)
+                    << r.global_efficiency << '\n';
+                out.close();
+                if (!out) throw Error("cannot write " + path);
+            }
             if (want_n) write_nm(stem + "_eff.nm", r.nodal);
 
             std::vector<double> rand_lp;
