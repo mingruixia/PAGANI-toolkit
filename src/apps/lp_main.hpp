@@ -3,7 +3,8 @@
 //   tool dir_for_csr num_of_random_networks flags
 //   flags: any combination of g (global Lp), e (global efficiency), n (nodal efficiency),
 //          l (lambda = Lp / Lp_random); "b" is accepted as "gn" (PAGANI 1.x)
-// Outputs: <network>_eff.nm, <network>_Lp.txt, <network>_lambda.txt
+// Outputs: <network>_eff.nm, <network>_Lp.txt, <network>_lambda.txt,
+//          <network>_global_efficiency.txt
 #pragma once
 
 #include <fstream>
@@ -19,13 +20,13 @@ namespace pagani {
 using EfficiencyFn = std::function<EfficiencyResult(const Csr&)>;
 
 inline int lp_main(const char* tool, int argc, char** argv, const EfficiencyFn& compute) {
-    return run_tool(tool, argc, argv, [&](int argc, char** argv) {
-        if (argc != 4)
+    return run_tool(tool, argc, argv, [&](int arg_count, char** args) {
+        if (arg_count != 4)
             throw UsageError(std::string(tool) + " dir_for_csr num_of_random_networks flags(g|e|n|l combination)\n"
                              "  e.g. " + tool + " d:\\data\\unweighted 10 gnl");
-        const std::string dir = argv[1];
-        const int nrand = parse_random_count(argv[2]);
-        std::string fl = argv[3];
+        const std::string dir = args[1];
+        const int nrand = parse_random_count(args[2]);
+        std::string fl = args[3];
         if (fl == "b") fl = "gn";
         auto flags = parse_flags(fl, "genl", "output flags");
         const bool want_g = flags.count('g'), want_n = flags.count('n'), want_l = flags.count('l');
@@ -43,12 +44,12 @@ inline int lp_main(const char* tool, int argc, char** argv, const EfficiencyFn& 
             if (r.isolated) std::cout << "isolated nodes: " << r.isolated << std::endl;
             if (!r.connected) std::cout << "note: the network is not connected (Lp computed as harmonic mean)" << std::endl;
             if (flags.count('e')) {
-                const auto path = stem + "_global_efficiency.txt";
-                std::ofstream out(path);
+                const auto out_path = stem + "_global_efficiency.txt";
+                std::ofstream out(out_path);
                 out << std::setprecision(std::numeric_limits<double>::max_digits10)
                     << r.global_efficiency << '\n';
                 out.close();
-                if (!out) throw Error("cannot write " + path);
+                if (!out) throw Error("cannot write " + out_path);
             }
             if (want_n) write_nm(stem + "_eff.nm", r.nodal);
 

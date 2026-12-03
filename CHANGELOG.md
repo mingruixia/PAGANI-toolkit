@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Export ten-column network summaries from the Windows Qt GUI and the Linux
+  package's `export_summary.py`.
+- The Linux package example exports a summary after the analysis. Its optional
+  `--full` mode adds global efficiency, mean local efficiency and degree
+  assortativity.
+- Linux archives support a pre-release suffix and use reproducible tar metadata.
+
 - Export observed global efficiency from the path-length CLI tools (flag `e`) and Qt.
 - Added opt-in `--sparse` to the weighted CUDA path-length tool for graphs that would require a large dense distance matrix. [Local validation](docs/GLOBAL_EFFICIENCY_SPARSE_LP.md)
 

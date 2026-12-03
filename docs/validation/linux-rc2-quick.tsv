@@ -1,0 +1,5 @@
+network_file	nodes	global_efficiency	Lp	undirected_edges	density_pct	mean_degree	Cp	mean_local_efficiency	assortativity
+"synthetic01_56_spa10.000%_cor0.776.csr"	56		7.19626	154	10	5.5	0.507592		
+"synthetic01_56_spa5.000%_cor0.812.csr"	56		12.1339	77	5	2.75	0.304235		
+"synthetic02_56_spa10.000%_cor0.784.csr"	56		6.45071	154	10	5.5	0.497133		
+"synthetic02_56_spa5.000%_cor0.815.csr"	56		11.1973	77	5	2.75	0.279654		

@@ -1,6 +1,6 @@
 """Benchmark PAGANI sparse weighted Lp on a subsample of native-resolution voxels.
 
-Windows example: python tests/realdata/benchmark_voxel_lp.py SESSION PACKAGE OUTPUT
+Usage: python tests/realdata/benchmark_voxel_lp.py SESSION PACKAGE OUTPUT
 SESSION is one fMRIPrep BIDS session in MNI152NLin2009cAsym res-2 space.
 OUTPUT must be new, outside the source dataset. Derived subject data stay there.
 """
@@ -25,6 +25,8 @@ from prepare_fmriprep import SPACE, confounds, bandpass
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pagani_ref as ref
+
+EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 
 
 def unique(directory, pattern):
@@ -61,6 +63,8 @@ def build_input(session, output, nodes, seed):
         raise ValueError("Non-finite time series after denoising")
     volume = np.zeros(img.shape[:3], dtype='<f4', order="F")
     flat = volume.ravel(order="F")
+    if not np.shares_memory(flat, volume):
+        raise ValueError("Could not create a flat view of the NIfTI volume")
     flat[indices] = 1
     nib.save(nib.Nifti1Image(volume.astype(np.uint8), img.affine), output / "mask.nii.gz")
     series = output / "bold"
@@ -87,7 +91,7 @@ def timed(command, log):
     return time.perf_counter() - start
 
 
-def compare_cpu(output, package, results, threads=32):
+def compare_cpu(output, package, results, threads):
     """Compare every node against CPU Dijkstra in a separate output directory."""
     netdir = output / "bold" / "weighted"
     cpu_dir = output / "cpu-reference"
@@ -97,7 +101,7 @@ def compare_cpu(output, package, results, threads=32):
     env = dict(os.environ, PAGANI_THREADS=str(threads))
     start = time.perf_counter()
     with (output / "cpu.log").open("wb") as log:
-        subprocess.run([package / "BFS_MulCPU.exe", cpu_dir, "0", "gen"], env=env,
+        subprocess.run([package / ("BFS_MulCPU" + EXE_SUFFIX), cpu_dir, "0", "gen"], env=env,
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     elapsed = time.perf_counter() - start
     cpu = ref.read_nm(unique(cpu_dir, "*_eff.nm"))
@@ -112,9 +116,90 @@ def compare_cpu(output, package, results, threads=32):
                    full_abs_global_error=abs(eg - results["global_efficiency"]))
 
 
+def graph_stats(graph, weighted, args):
+    n = graph.shape[0]
+    if not weighted or n != args.nodes:
+        raise ValueError(f"Expected a weighted {args.nodes}-node graph, got {n} nodes (weighted={weighted})")
+    if (graph != graph.T).nnz:
+        raise ValueError("Expected a symmetric weighted graph")
+    if not graph.nnz:
+        raise ValueError("The constructed graph has no edges")
+    lo, hi = float(graph.data.min()), float(graph.data.max())
+    if not np.isfinite(graph.data).all() or lo <= 0:
+        raise ValueError(f"Expected positive finite weights, got range [{lo}, {hi}]")
+    degree = np.diff(graph.indptr)
+    mean_degree = float(degree.mean())
+    if abs(mean_degree - args.degree) > max(0.02, 1 / n):
+        raise ValueError(f"Expected mean degree {args.degree}, got {mean_degree}")
+    components, labels = connected_components(graph, directed=False)
+    sizes = np.bincount(labels)
+    stats = dict(edges=graph.nnz // 2, mean_degree=mean_degree, max_degree=int(degree.max()),
+                 degree_quantiles=np.quantile(degree, [0, .25, .5, .75, 1]).tolist(),
+                 isolates=int((degree == 0).sum()), components=int(components),
+                 largest_component=int(sizes.max()), density_pct=100 * mean_degree / (n - 1),
+                 weight_range=[lo, hi])
+    return stats, degree, labels, sizes
+
+
+def run_sparse_lp(tool, netdir, out, results):
+    query = ["nvidia-smi", "-i", os.environ.get("PAGANI_GPU", "0"), "--query-gpu=memory.used",
+             "--format=csv,noheader,nounits"]
+    baseline = int(subprocess.check_output(query, text=True).strip())
+    memory_log = out / "gpu-memory-mib.csv"
+    lp_log = out / "lp.log"
+    with memory_log.open("w") as stream:
+        monitor = subprocess.Popen([*query, "-lms", "500"], stdout=stream)
+        try:
+            results["sparse_wall_s"] = timed([tool, netdir, "0", "gen", "--sparse"], lp_log)
+        finally:
+            monitor.terminate()
+            monitor.wait()
+    samples = [int(line) for line in memory_log.read_text().splitlines() if line.strip().isdigit()]
+    if not samples:
+        raise ValueError(f"No GPU memory samples were recorded in {memory_log}")
+    match = re.search(r"batch=(\d+) device_buffer_bytes=(\d+)", lp_log.read_text(errors="replace"))
+    if not match:
+        raise ValueError(f"Missing sparse CUDA batch and buffer statistics in {lp_log}")
+    batch, buffer_bytes = map(int, match.groups())
+    results.update(batch=batch, cuda_buffer_bytes=buffer_bytes, board_baseline_mib=baseline,
+                   board_sampled_peak_mib=max(samples), board_samples=len(samples))
+
+
+def check_nodes(graph, degree, labels, sizes, seed, netdir, out):
+    n = graph.shape[0]
+    values = ref.read_nm(unique(netdir, "*_eff.nm"))
+    if len(values) != n or not np.isfinite(values).all():
+        raise ValueError(f"Expected {n} finite nodal efficiencies, got {len(values)} values")
+    eg = ref.read_first_number(unique(netdir, "*_global_efficiency.txt"))
+    lp = ref.read_first_number(unique(netdir, "*_Lp.txt"))
+    np.testing.assert_allclose(values[degree == 0], 0, atol=0, rtol=0)
+    np.testing.assert_allclose(eg, values.mean(dtype=float), rtol=1e-7)
+    # The observed Lp file is written with six significant digits.
+    np.testing.assert_allclose(lp, 1 / eg, rtol=1e-5)
+
+    order = np.argsort(degree, kind="stable")
+    largest = np.flatnonzero(labels == sizes.argmax())
+    random_sources = np.random.default_rng(seed + 1).choice(largest, min(16, len(largest)), replace=False)
+    sources = np.unique(np.r_[order[np.linspace(0, n - 1, 20, dtype=int)], random_sources])
+    lengths = graph.copy()
+    lengths.data = 1.0 / lengths.data
+    distances = dijkstra(lengths, indices=sources)
+    distances[np.arange(len(sources)), sources] = np.inf
+    reference = (1 / distances).sum(axis=1) / (n - 1)
+    np.testing.assert_allclose(values[sources], reference, rtol=1e-6, atol=1e-8)
+    errors = np.abs(values[sources] - reference)
+    with (out / "node-check.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["node_zero_based", "degree", "component_size", "gpu", "scipy", "absolute_error"])
+        writer.writerows(zip(sources, degree[sources], sizes[labels[sources]], values[sources], reference, errors))
+    return dict(global_efficiency=eg, Lp=lp, checked_sources=len(sources), max_abs_error=float(errors.max()))
+
+
 def benchmark(args):
     if args.nodes < 2 or not 0 < args.degree < args.nodes - 1:
         raise ValueError("Expected 0 < mean degree < nodes - 1")
+    if args.cpu_threads < 1:
+        raise ValueError("--cpu-threads must be positive")
     out = args.output.resolve()
     if out.is_relative_to(args.session.resolve()):
         raise ValueError("Choose an output directory outside the source dataset session")
@@ -124,67 +209,29 @@ def benchmark(args):
     print("Denoising and voxel selection complete", flush=True)
     density = 100 * args.degree / (args.nodes - 1)
     netdir = out / "bold" / "weighted"
-    results["construction_s"] = timed([package / "CUCorMatHr.exe", out / "bold", out / "mask.nii.gz",
+    results["construction_s"] = timed([package / ("CUCorMatHr" + EXE_SUFFIX), out / "bold", out / "mask.nii.gz",
                                        "0.5", "n", "s", "p", format(density, ".14g")], out / "construct.log")
-    csr = unique(netdir, "*.csr")
-    graph, weighted = ref.read_csr(csr)
-    n = graph.shape[0]
-    assert weighted and n == args.nodes and (graph != graph.T).nnz == 0 and np.all(graph.data > 0)
-    deg = np.diff(graph.indptr)
-    assert abs(deg.mean() - args.degree) <= max(0.02, 1 / n), deg.mean()
-    nc, labels = connected_components(graph, directed=False)
-    sizes = np.bincount(labels)
-    results.update(edges=graph.nnz//2, mean_degree=float(deg.mean()), max_degree=int(deg.max()),
-                   degree_quantiles=np.quantile(deg,[0,.25,.5,.75,1]).tolist(), isolates=int((deg==0).sum()),
-                   components=nc, largest_component=int(sizes.max()), density_pct=100*deg.mean()/(n-1),
-                   weight_range=[float(graph.data.min()),float(graph.data.max())])
+    graph, weighted = ref.read_csr(unique(netdir, "*.csr"))
+    stats, degree, labels, sizes = graph_stats(graph, weighted, args)
+    results.update(stats, status="graph_ready")
+    result_file = out / "results.json"
+    result_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print("Graph ready:", results["edges"], "edges;", results["isolates"], "isolates", flush=True)
 
-    query = ["nvidia-smi", "-i", os.environ.get("PAGANI_GPU","0"), "--query-gpu=memory.used",
-             "--format=csv,noheader,nounits"]
-    baseline = int(subprocess.check_output(query, text=True).strip())
-    with (out / "gpu-memory-mib.csv").open("w") as stream:
-        monitor = subprocess.Popen([*query, "-lms", "500"], stdout=stream)
-        try:
-            results["sparse_wall_s"] = timed([package / "CUBFW_Lp.exe", netdir, "0", "gen", "--sparse"],
-                                             out / "lp.log")
-        finally:
-            monitor.terminate()
-            monitor.wait()
-    samples=[int(line) for line in (out / "gpu-memory-mib.csv").read_text().splitlines() if line.strip().isdigit()]
-    log=(out / "lp.log").read_text(errors="replace")
-    batch, buffer_bytes = re.search(r"batch=(\d+) device_buffer_bytes=(\d+)", log).groups()
-    results.update(batch=int(batch), cuda_buffer_bytes=int(buffer_bytes), board_baseline_mib=baseline,
-                   board_sampled_peak_mib=max(samples), board_samples=len(samples))
-    values=ref.read_nm(unique(netdir,"*_eff.nm"))
-    eg=ref.read_first_number(unique(netdir,"*_global_efficiency.txt"))
-    lp=ref.read_first_number(unique(netdir,"*_Lp.txt"))
-    assert len(values)==n and np.isfinite(values).all()
-    np.testing.assert_allclose(values[deg==0], 0, atol=0, rtol=0)
-    np.testing.assert_allclose(eg,values.mean(dtype=float),rtol=1e-7)
-    np.testing.assert_allclose(lp,1/eg,rtol=5e-6)
-    # Check the degree range and an independent random sample from the largest component.
-    order=np.argsort(deg,kind="stable")
-    largest = np.flatnonzero(labels == sizes.argmax())
-    random_sources = np.random.default_rng(args.seed + 1).choice(largest, min(16, len(largest)), replace=False)
-    sources = np.unique(np.r_[order[np.linspace(0, n - 1, 20, dtype=int)], random_sources])
-    lengths=graph.copy()
-    lengths.data=1.0/lengths.data
-    distances=dijkstra(lengths,indices=sources)
-    distances[np.arange(len(sources)),sources]=np.inf
-    reference=(1/distances).sum(axis=1)/(n-1)
-    np.testing.assert_allclose(values[sources],reference,rtol=1e-6,atol=1e-8)
-    with (out/"node-check.csv").open("w",newline="") as stream:
-        writer=csv.writer(stream)
-        writer.writerow(["node_zero_based","degree","component_size","gpu","scipy","absolute_error"])
-        writer.writerows(zip(sources,deg[sources],sizes[labels[sources]],values[sources],reference,abs(values[sources]-reference)))
-    results.update(global_efficiency=eg,Lp=lp,checked_sources=len(sources),
-                   max_abs_error=float(np.max(abs(values[sources]-reference))),
-                   binary_sha256=hashlib.sha256((package/"CUBFW_Lp.exe").read_bytes()).hexdigest())
-    if args.cpu_reference:
-        compare_cpu(out, package, results)
-    (out/"results.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
-    print(json.dumps(results,indent=2))
+    tool = package / ("CUBFW_Lp" + EXE_SUFFIX)
+    try:
+        run_sparse_lp(tool, netdir, out, results)
+        results.update(check_nodes(graph, degree, labels, sizes, args.seed, netdir, out))
+        results["binary_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
+        if args.cpu_reference:
+            compare_cpu(out, package, results, args.cpu_threads)
+    except (ValueError, OSError, subprocess.SubprocessError, AssertionError) as error:
+        results.update(status="failed", error=str(error))
+        result_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        raise
+    results["status"] = "complete"
+    result_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(json.dumps(results, indent=2))
 
 
 if __name__ == "__main__":
@@ -195,4 +242,5 @@ if __name__ == "__main__":
     ap.add_argument("--degree",type=float,default=100)
     ap.add_argument("--seed",type=int,default=20261201)
     ap.add_argument("--cpu-reference", action="store_true", help="Also run full CPU Dijkstra after the GPU")
+    ap.add_argument("--cpu-threads", type=int, default=32, help="CPU reference thread count")
     benchmark(ap.parse_args())

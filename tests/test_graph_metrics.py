@@ -49,6 +49,10 @@ def test_sparse_weighted_efficiency(tmp_path, edgeless):
     expected_lp = np.inf if edgeless else 12 / sums.sum()
     assert R.read_first_number(stem + "_Lp.txt") == pytest.approx(expected_lp, rel=1e-5)
 
+    sparse = R.read_nm(stem + "_eff.nm")
+    run("CUBFW_Lp", True, d, 0, "gen")
+    np.testing.assert_allclose(R.read_nm(stem + "_eff.nm"), sparse, rtol=1e-6)
+
 
 @gpu_only
 @pytest.mark.parametrize("asymmetry", ["none", "weight", "edge"])

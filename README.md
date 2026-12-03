@@ -70,6 +70,9 @@ cmake --build build && ctest --test-dir build --output-on-failure
 packaging/make_package.sh build dist
 ```
 
+For a local release candidate, pass a suffix, for example
+`packaging/make_package.sh build dist rc.2`.
+
 Options: `-DPAGANI_BUILD_CUDA=OFF` (CPU tools only, also on Linux/macOS),
 `-DPAGANI_BUILD_GUI=OFF`, `-DPAGANI_BUILD_TESTS=OFF`. The tests need Python
 with `pip install -r tests/requirements.txt`.

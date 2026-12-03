@@ -50,7 +50,9 @@ bash /opt/PAGANI/example_pipeline.sh --full /data/study/bold /data/study/grey.ni
 
 Full mode uses the same shortest-path run for Lp and global efficiency
 (`CUBFW_Lp` must support the `e` flag). It also computes observed mean local
-efficiency and degree assortativity. Both modes write the same summary path.
+efficiency and degree assortativity. In either mode, pass
+`--summary /data/results/summary.tsv` before the BOLD directory and mask to
+write the table to another existing directory.
 With no arguments, the script uses the example paths shown above.
 
 Use `CUDA_VISIBLE_DEVICES` or `PAGANI_GPU` to choose

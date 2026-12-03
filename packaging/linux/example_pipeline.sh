@@ -1,23 +1,45 @@
 #!/bin/bash
 # Example PAGANI analysis on Linux (unweighted networks at 5 % and 10 %
-# sparsity, 10 random networks).  Adjust the paths and options; see
-# docs/USER_GUIDE.md, section 4, for every tool and its arguments.
-set -e
-path_flags=gnl
-if [[ ${1:-} == --full ]]; then
-    path_flags=genl
-    shift
-fi
-if [[ ( $# -ne 0 && $# -ne 2 ) || ${1:-} == --* || ${2:-} == --* ]]; then
-    echo "Usage: $0 [--full] [bold_directory mask_file]" >&2
+# sparsity, 10 random networks). See docs/USER_GUIDE.md for tool arguments.
+set -euo pipefail
+usage() {
+    echo "Usage: $0 [--full] [--summary path.tsv] [bold_directory mask_file]" >&2
     exit 2
-fi
+}
+
+path_flags=gnl
+summary=
+while (( $# )); do
+    case $1 in
+        --full) path_flags=genl; shift ;;
+        --summary)
+            [[ $# -ge 2 && -n $2 && $2 != --* ]] || usage
+            summary=$2
+            shift 2
+            ;;
+        --*) usage ;;
+        *) break ;;
+    esac
+done
+[[ $# -eq 0 || ( $# -eq 2 && $2 != --* ) ]] || usage
 toolkit="$(cd "$(dirname "$0")" && pwd)"
 P="$toolkit/exefiles"
 D=${1:-/data/study/bold}                     # one 4D image (.nii or .nii.gz) per subject
 MASK=${2:-/data/study/grey.nii.gz}
+summary=${summary:-"$D/unweighted-summary.tsv"}
+[[ ${summary,,} == *.tsv ]] || usage
+if [[ ! -d $P ]]; then
+    echo "Missing Linux tools in $P. Run this example from the unpacked PAGANI package." >&2
+    exit 1
+fi
+if ! command -v python3 >/dev/null; then
+    echo "Python 3.6 or newer is required to export the summary." >&2
+    exit 1
+fi
 export PAGANI_SEED=12345                      # same random networks for lambda, gamma, sigma
 
+# Mask threshold 0.2, no group network, no saved correlation matrix,
+# and sparsity thresholds of 5 and 10 percent.
 "$P/CUCorMat" "$D" "$MASK" 0.2 n n s 5 10
 "$P/CUBFW_Lp" "$D/unweighted" 10 "$path_flags"
 "$P/Cp" "$D/unweighted" 10 gnk
@@ -28,4 +50,4 @@ if [[ $path_flags == genl ]]; then
     "$P/Assortativity" "$D/unweighted"
 fi
 "$P/ConvertNII" "$D/unweighted" "$MASK" 0.2
-python3 "$toolkit/export_summary.py" "$D" --type unweighted "$D/unweighted-summary.tsv"
+python3 "$toolkit/export_summary.py" "$D" --type unweighted "$summary"

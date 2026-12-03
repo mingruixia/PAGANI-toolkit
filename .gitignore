@@ -1,7 +1,7 @@
 # build outputs
 /build*/
 /out/
-/dist/
+dist/
 *.exe
 *.dll
 *.pdb
@@ -30,4 +30,3 @@ __pycache__/
 BNA_time_log
 tests/_work/
 tests/validation_report.*
-dist/

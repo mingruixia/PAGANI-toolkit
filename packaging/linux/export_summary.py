@@ -59,6 +59,7 @@ def observed(path):
 
 def export(workdir, mode, destination):
     folder = workdir / mode
+    # Match Qt's case-sensitive ordering by UTF-16 code units.
     networks = sorted((p for p in folder.iterdir() if p.name.endswith(".csr") and p.is_file()),
                       key=lambda p: p.name.encode("utf-16-be"))
     if not networks:
@@ -67,10 +68,11 @@ def export(workdir, mode, destination):
         raise ValueError("Choose an output filename ending in .tsv")
 
     missing = incompatible = 0
-    temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="",
-                                            dir=str(destination.parent), delete=False)
-    try:
-        with temporary as table:
+    # The private directory protects intermediate output. Creating the file
+    # normally inside it lets the final file inherit the caller's umask.
+    with tempfile.TemporaryDirectory(dir=str(destination.parent)) as scratch:
+        temporary = Path(scratch) / "summary.tsv"
+        with temporary.open("w", encoding="utf-8", newline="") as table:
             table.write("\t".join(HEADER) + "\n")
             for path in networks:
                 nodes, entries = dimensions(path, mode == "weighted")
@@ -87,10 +89,7 @@ def export(workdir, mode, destination):
                 else:
                     incompatible += 1
                 table.write("\t".join(values.get(key, "") for key in HEADER) + "\n")
-        os.replace(temporary.name, destination)
-    finally:
-        if os.path.exists(temporary.name):
-            os.unlink(temporary.name)
+        os.replace(temporary, destination)
     return len(networks), missing, incompatible
 
 

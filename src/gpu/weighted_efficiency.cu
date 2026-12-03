@@ -14,6 +14,13 @@ using namespace weighted_sssp;
 constexpr unsigned sparse_threads = 128;
 constexpr unsigned dense_threads = 512;
 
+// Tuning heuristics for the voxel benchmarks. They affect scheduling, not distances.
+constexpr int min_pull_frontier = 64;
+constexpr unsigned pull_arc_fraction_divisor = 20;
+constexpr unsigned wide_mean_degree = 32;
+constexpr size_t sources_per_multiprocessor = 4;
+constexpr size_t device_memory_share_divisor = 2;
+
 // Reduce the best incoming distance for one destination across its warp.
 __device__ double warp_min(double value) {
     for (int offset = 16; offset; offset >>= 1)
@@ -44,7 +51,7 @@ __device__ void relax_dense(Graph g, const double* min_in, unsigned source,
         // Small frontiers are cheap to push. In broad rounds compare the actual
         // active outgoing edge count with the cost of gathering incoming rows.
         bool pull = false;
-        if (count >= 64) {
+        if (count >= min_pull_frontier) {
             unsigned arcs = 0;
             double least = CUDART_INF;
             for (int q = tid; q < count; q += threads) {
@@ -62,7 +69,7 @@ __device__ void relax_dense(Graph g, const double* min_in, unsigned source,
                 }
                 __syncthreads();
             }
-            if (outgoing[0] > g.rows[g.n] / 20) {
+            if (outgoing[0] > g.rows[g.n] / pull_arc_fraction_divisor) {
                 unsigned available = 0;
                 for (unsigned v = tid; v < g.n; v += threads)
                     if (snapshot[v] > floor_values[0] + min_in[v])
@@ -155,14 +162,41 @@ __global__ void inverse_distance_sums(Graph g, const double* min_in, unsigned fi
         reached[source] = counts[0];
     }
 }
+
+// Pull reuses outgoing rows only when each arc has an equal reciprocal arc.
+// Sorted CSR rows let us match those arcs in a single pass.
+std::vector<double> build_min_incoming(const Csr& graph, const std::vector<double>& lengths) {
+    auto cursor = graph.R;
+    std::vector<double> minimum(graph.n, std::numeric_limits<double>::infinity());
+    for (unsigned u = 0; u < graph.n; ++u) {
+        for (auto k = graph.R[u]; k < graph.R[u + 1]; ++k) {
+            const auto v = graph.C[k], reverse = cursor[v]++;
+            if (reverse >= graph.R[v + 1] || graph.C[reverse] != u || lengths[reverse] != lengths[k])
+                return {};
+            minimum[v] = std::min(minimum[v], lengths[k]);
+        }
+    }
+    return minimum;
+}
+
+unsigned plan_batch(size_t nodes, size_t per_source) {
+    int device, multiprocessors;
+    PAGANI_CUDA(cudaGetDevice(&device));
+    PAGANI_CUDA(cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device));
+    const size_t slots = size_t(multiprocessors) * sources_per_multiprocessor;
+    const size_t buffer_budget = cuda::free_device_memory() / device_memory_share_divisor;
+    const size_t batch = std::min({nodes, slots, buffer_budget / per_source});
+    if (!batch) throw cuda::ResourceError("insufficient GPU memory for one weighted distance vector");
+    return static_cast<unsigned>(batch);
+}
 }
 
 EfficiencyResult efficiency_weighted_sparse(const Csr& g) {
     using cuda::DeviceBuffer;
     using namespace weighted_sssp;
     const size_t n = g.n;
-    std::vector<double> sums(n, 0.0);
     if (!g.weighted()) throw Error("weighted path length requires a weighted network");
+    std::vector<double> sums(n, 0.0);
     if (!g.nnz()) return efficiency_from_inverse_sums(sums, n <= 1, g.n);
     cuda::DeviceInit init;
     std::vector<double> lengths;
@@ -177,37 +211,17 @@ EfficiencyResult efficiency_weighted_sparse(const Csr& g) {
     PAGANI_CUDA(cudaMemcpy(cols.get(), g.C.data(), cols.size()*sizeof(unsigned), cudaMemcpyHostToDevice));
     PAGANI_CUDA(cudaMemcpy(weights.get(), lengths.data(), weights.size()*sizeof(double), cudaMemcpyHostToDevice));
     Graph graph{rows.get(), cols.get(), weights.get(), g.n};
-    const bool wide = g.nnz() / n >= 32;
+    const bool wide = g.nnz() / n >= wide_mean_degree;
     DeviceBuffer<double> min_in;
     if (wide) {
-        // CSR rows are sorted. Match each u->v with the next entry of row v
-        // while deriving the minimum incoming length. Only symmetric weighted
-        // graphs can reuse their outgoing rows for pull without a transpose.
-        auto cursor = g.R;
-        bool symmetric = true;
-        std::vector<double> minimum(n, std::numeric_limits<double>::infinity());
-        for (unsigned u = 0; u < n && symmetric; ++u) {
-            for (auto k = g.R[u]; k < g.R[u + 1]; ++k) {
-                const auto v = g.C[k], reverse = cursor[v]++;
-                if (reverse >= g.R[v+1] || g.C[reverse] != u || lengths[reverse] != lengths[k]) {
-                    symmetric = false;
-                    break;
-                }
-                minimum[v] = std::min(minimum[v], lengths[k]);
-            }
-        }
-        if (symmetric) {
+        const auto minimum = build_min_incoming(g, lengths);
+        if (!minimum.empty()) {
             min_in.resize(n);
             PAGANI_CUDA(cudaMemcpy(min_in.get(), minimum.data(), n*sizeof(double), cudaMemcpyHostToDevice));
         }
     }
     const size_t per_source = n * (sizeof(Bits) + 3*sizeof(int) + (wide ? sizeof(double) : 0));
-    int device, multiprocessors;
-    PAGANI_CUDA(cudaGetDevice(&device));
-    PAGANI_CUDA(cudaDeviceGetAttribute(&multiprocessors, cudaDevAttrMultiProcessorCount, device));
-    const unsigned batch = static_cast<unsigned>(std::min({n, size_t(multiprocessors)*4,
-                                                          cuda::free_device_memory()/2/per_source}));
-    if (!batch) throw cuda::ResourceError("insufficient GPU memory for one weighted distance vector");
+    const unsigned batch = plan_batch(n, per_source);
     DeviceBuffer<Bits> distances(batch*n);
     DeviceBuffer<int> frontier(3*batch*n);
     DeviceBuffer<double> snapshots(wide ? batch*n : 0);

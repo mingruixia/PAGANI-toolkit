@@ -135,3 +135,22 @@ Linux 8 with CUDA 12.6): the binaries need GLIBC ≤ 2.27 and GLIBCXX ≤ 3.4.22
 (`tests/run_validation.sh`) passed on a Linux GPU machine.
 
 2.3.0 changes no calculation; all results are identical to 2.2.0.
+
+
+## 6. PAGANI 3.0.0-rc.2 Linux pipeline
+
+Local WSL acceptance on 2026-12-03. All executables in the test archive came
+from the same passing GitHub Actions build of `592f730`. The example and export
+scripts came from the local review fixes. Two archives assembled from these
+inputs in different output directories matched byte for byte.
+
+In a clean extraction, the quick and full BOLD analyses each built four
+unweighted 56-node graphs for two synthetic subjects at 5% and 10% sparsity.
+Both tables matched the 2026-12-02 reference output byte for byte. The full run
+populated all ten columns via `--summary`. Each table had mode 0640 under umask
+027. Linux summary export passed five regression tests, including weighted CSR,
+atomic replacement on errors and permissions under umasks 027 and 077.
+
+Synthetic baselines: [quick](validation/linux-rc2-quick.tsv) and
+[full](validation/linux-rc2-full.tsv). The local package and run logs are in
+`dist/linux-review-20261203/`.
