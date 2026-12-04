@@ -203,34 +203,65 @@ def benchmark(args):
     out = args.output.resolve()
     if out.is_relative_to(args.session.resolve()):
         raise ValueError("Choose an output directory outside the source dataset session")
-    out.mkdir(parents=True, exist_ok=False)
-    package = args.package.resolve() / "exefiles_weighted"
-    results = build_input(args.session, out, args.nodes, args.seed)
-    print("Denoising and voxel selection complete", flush=True)
-    density = 100 * args.degree / (args.nodes - 1)
-    netdir = out / "bold" / "weighted"
-    results["construction_s"] = timed([package / ("CUCorMatHr" + EXE_SUFFIX), out / "bold", out / "mask.nii.gz",
-                                       "0.5", "n", "s", "p", format(density, ".14g")], out / "construct.log")
-    graph, weighted = ref.read_csr(unique(netdir, "*.csr"))
-    stats, degree, labels, sizes = graph_stats(graph, weighted, args)
-    results.update(stats, status="graph_ready")
-    result_file = out / "results.json"
-    result_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
-    print("Graph ready:", results["edges"], "edges;", results["isolates"], "isolates", flush=True)
-
+    package_root = args.package.resolve()
+    package = package_root / "exefiles_weighted"
+    constructor = package / ("CUCorMatHr" + EXE_SUFFIX)
     tool = package / ("CUBFW_Lp" + EXE_SUFFIX)
+    out.mkdir(parents=True, exist_ok=False)
+    results = dict(nodes=args.nodes, requested_mean_degree=args.degree, seed=args.seed,
+                   output_dir=str(out), package_dir=str(package_root))
+    result_file = out / "results.json"
+    pending_file = out / "results.json.tmp"
+
+    def checkpoint(phase, status="running"):
+        results.update(phase=phase, status=status)
+        pending_file.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        pending_file.replace(result_file)
+
     try:
-        run_sparse_lp(tool, netdir, out, results)
-        results.update(check_nodes(graph, degree, labels, sizes, args.seed, netdir, out))
-        results["binary_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
+        checkpoint("package_preflight")
+        required = [constructor, tool]
         if args.cpu_reference:
+            required.append(package / ("BFS_MulCPU" + EXE_SUFFIX))
+        missing = [path for path in required if not path.is_file() or not os.access(path, os.X_OK)]
+        if tool not in missing:
+            results["binary_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
+        if missing:
+            programs = ", ".join(map(str, missing))
+            raise FileNotFoundError("Missing or non-executable PAGANI programs: " + programs)
+
+        checkpoint("input_preparation")
+        results.update(build_input(args.session, out, args.nodes, args.seed))
+        print("Denoising and voxel selection complete", flush=True)
+
+        checkpoint("graph_construction")
+        density = 100 * args.degree / (args.nodes - 1)
+        netdir = out / "bold" / "weighted"
+        results["construction_s"] = timed(
+            [constructor, out / "bold", out / "mask.nii.gz",
+             "0.5", "n", "s", "p", format(density, ".14g")], out / "construct.log")
+
+        checkpoint("graph_validation")
+        graph, weighted = ref.read_csr(unique(netdir, "*.csr"))
+        stats, degree, labels, sizes = graph_stats(graph, weighted, args)
+        results.update(stats)
+        print("Graph ready:", results["edges"], "edges;", results["isolates"], "isolates", flush=True)
+
+        checkpoint("gpu_lp")
+        run_sparse_lp(tool, netdir, out, results)
+        checkpoint("node_validation")
+        results.update(check_nodes(graph, degree, labels, sizes, args.seed, netdir, out))
+        if args.cpu_reference:
+            checkpoint("cpu_reference")
             compare_cpu(out, package, results, args.cpu_threads)
-    except (ValueError, OSError, subprocess.SubprocessError, AssertionError) as error:
-        results.update(status="failed", error=str(error))
-        result_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
+        checkpoint("complete", status="complete")
+    except (Exception, KeyboardInterrupt) as error:
+        results.update(error=str(error), error_type=type(error).__name__)
+        try:
+            checkpoint(results["phase"], status="failed")
+        except OSError as write_error:
+            print(f"Could not write {result_file}: {write_error}", file=sys.stderr)
         raise
-    results["status"] = "complete"
-    result_file.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(json.dumps(results, indent=2))
 
 

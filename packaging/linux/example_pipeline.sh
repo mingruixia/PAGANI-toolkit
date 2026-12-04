@@ -28,12 +28,25 @@ D=${1:-/data/study/bold}                     # one 4D image (.nii or .nii.gz) pe
 MASK=${2:-/data/study/grey.nii.gz}
 summary=${summary:-"$D/unweighted-summary.tsv"}
 [[ ${summary,,} == *.tsv ]] || usage
-if [[ ! -d $P ]]; then
-    echo "Missing Linux tools in $P. Run this example from the unpacked PAGANI package." >&2
-    exit 1
+required=(CUCorMat CUBFW_Lp Cp SmallWorldProperty Degree ConvertNII)
+if [[ $path_flags == genl ]]; then
+    required+=(LocalEfficiency Assortativity)
+fi
+missing=()
+for tool in "${required[@]}"; do
+    if [[ ! -f "$P/$tool" || ! -x "$P/$tool" ]]; then
+        missing+=("$P/$tool (missing or not executable)")
+    fi
+done
+if [[ ! -f "$toolkit/export_summary.py" || ! -r "$toolkit/export_summary.py" ]]; then
+    missing+=("$toolkit/export_summary.py (missing or not readable)")
 fi
 if ! command -v python3 >/dev/null; then
-    echo "Python 3.6 or newer is required to export the summary." >&2
+    missing+=("python3 (required to export the summary)")
+fi
+if (( ${#missing[@]} )); then
+    printf 'Cannot start PAGANI example. Missing requirements:\n' >&2
+    printf '  %s\n' "${missing[@]}" >&2
     exit 1
 fi
 export PAGANI_SEED=12345                      # same random networks for lambda, gamma, sigma
