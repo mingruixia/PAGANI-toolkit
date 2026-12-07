@@ -6,7 +6,8 @@
   package's `export_summary.py`.
 - The Linux package example exports a summary after the analysis. Its optional
   `--full` mode adds global efficiency, mean local efficiency and degree
-  assortativity.
+  assortativity. Both modes check their required executables, Python and
+  the summary exporter before building networks.
 - Linux archives support a pre-release suffix and use reproducible tar metadata.
 
 - Export observed global efficiency from the path-length CLI tools (flag `e`) and Qt.

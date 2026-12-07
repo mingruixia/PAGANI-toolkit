@@ -1,4 +1,6 @@
-# PAGANI 2.1 / 2.2 validation report
+# PAGANI validation report
+
+For 3.0, see the [metric and package validation summary](#7-pagani-30-metrics-and-packages).
 
 Date: 2026-10-17 · build: develop @ `ff0c91a` (the `dev-build` package of the
 CI) · computer: Windows 11 workstation with an NVIDIA GeForce RTX 3080 Ti
@@ -154,3 +156,13 @@ atomic replacement on errors and permissions under umasks 027 and 077.
 Synthetic baselines: [quick](validation/linux-rc2-quick.tsv) and
 [full](validation/linux-rc2-full.tsv). The local package and run logs are in
 `dist/linux-review-20261203/`.
+
+## 7. PAGANI 3.0 metrics and packages
+
+| Check | Result and scope |
+|---|---|
+| Weighted path length and efficiency | On a 19,574-node real graph at 0.5% density the sparse GPU and CPU nodal values were identical. Dense GPU differed from CPU by at most 1.49 × 10⁻⁸ per node. All three reported Lp 9.54309. [Measurements](GLOBAL_EFFICIENCY_SPARSE_LP.md) |
+| Weighted local efficiency | On December 7 the Windows package passed all eight comparisons to frozen MATLAB BCT `efficiency_wei(W, 2)` results, covering four graphs with raw and maximum-scaled weights. The five sparse GPU efficiency regression cases also passed. [Reference fixtures](../tests/fixtures/bct_weighted_local_efficiency.json) |
+| Weighted betweenness | All 18 CPU/GPU parity cases passed again on December 7. The valid inputs produced identical nodal values, including equal shortest paths and disconnected components. Invalid inputs were rejected by both backends. [Case definitions and tolerances](M9_WEIGHTED_BETWEENNESS_GPU.md) |
+| Windows Qt and exported scripts | The November acceptance compared both entry points on eight subjects at 0.5% density. All 128 paired files matched byte for byte, including weighted betweenness, local efficiency, assortativity and rich club. [GUI acceptance](M11_RELEASE_REALDATA_VALIDATION.md) |
+| Linux and Windows packages | On December 7 the two packages from commit `244487d` produced identical ten-column tables for four real-data networks, including two at 19,574 nodes. [Inputs, timings and file comparisons](validation/realdata-full-2026-12-07.md) |

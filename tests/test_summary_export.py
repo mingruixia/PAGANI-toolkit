@@ -69,6 +69,13 @@ class SummaryExportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         expected = HEADER + b'"toy.csr"\t2\t\t\t1\t100\t1\t\t\t\n'
         self.assertEqual(self.output.read_bytes(), expected)
+        for suffix, content in [("global_efficiency", "0.5"), ("Lp", "2\n3"),
+                                ("cp", "0"), ("leff", "0"), ("assort", "nan")]:
+            (graph_dir / ("toy_" + suffix + ".txt")).write_text(content + "\n")
+        result = self.export("weighted")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = HEADER + b'"toy.csr"\t2\t0.5\t2\t1\t100\t1\t0\t0\tnan\n'
+        self.assertEqual(self.output.read_bytes(), expected)
         csr.write_bytes(header)
         result = self.export("weighted")
         self.assertNotEqual(result.returncode, 0)

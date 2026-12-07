@@ -208,6 +208,41 @@ Use `--type unweighted` for the other subfolder. Each invocation summarizes
 all networks in the selected subfolder. A successful export replaces the
 specified TSV. A failed export returns a nonzero status and preserves the prior table.
 
+### Repeat a Windows GUI release check
+
+1. Copy a small 4D BOLD image to an empty working folder and select its aligned mask.
+   Select **Unweighted**, standard Pearson construction and one sparsity, for example 5%.
+2. Select **Lp**, **Global efficiency**, **Mean local efficiency** and nodal
+   **Local efficiency**. Save the script outside the output subfolder. Change the
+   selections, load the script and confirm that the network type, threshold and metrics return.
+3. Click **Run** and export the summary. Keep the TSV and move the generated
+   `unweighted` folder aside. Run the saved batch file with the same inputs.
+4. Export a second TSV. Both runs should give the same network names, topology,
+   global efficiency, Lp and mean local efficiency. Compare the two sets of
+   `_leff.nm` and `_leff.nii` files as well. Columns for unselected metrics stay
+   blank. Record the package version and any difference. Repeat with **Weighted**
+   when checking a change to that mode. [Eight-subject check](M11_RELEASE_REALDATA_VALIDATION.md)
+
+### Interpreting magnitudes across node definitions
+
+At 1% density the eight 4 mm unweighted voxel networks in our validation set
+had 19,574 nodes each, Lp 3.05–4.55 and Cp 0.331–0.377. The corresponding
+global efficiencies were approximately 0.220–0.328 (reciprocals of the
+reported harmonic Lp). For one of these subjects we also averaged the same
+voxel time series within spatial blocks before building a second graph.
+
+| Nodes at 1% density, same subject | Global efficiency | Lp | Cp | Small-world sigma |
+|---|---:|---:|---:|---:|
+| 19,574 individual voxels | 0.29335 | 3.40895 | 0.33727 | 2.99216 |
+| 343 spatial regions (5 × 5 × 5 voxel blocks intersecting the mask) | 0.04240 | 23.5874 | 0.24844 | 2.04029 |
+
+At this density the voxel graph has about 196 neighbours per node and the
+region graph about 3.4. Averaging time series also changes correlations and the
+retained edges. Interpret these examples with their mask, density, node
+definition and random-network settings. They illustrate one processing pipeline
+and do not establish population limits or an expected ordering for atlas-based
+networks. [Data and calculation details](validation/realdata-full-2026-12-07.md)
+
 ## 4. Command-line tools
 
 All tools print their usage when started without arguments, return 0 on
@@ -469,6 +504,7 @@ fid = fopen('sub01_..._deg.nm'); n = fread(fid, 1, 'int32'); v = fread(fid, n, '
 
 | message | what to do |
 |---|---|
+| *cannot write …_global_efficiency.txt* on Windows | Check write access and the full output path, including the metric suffix. On the tested build, shortening an ASCII path from 260 to 259 characters restored output. A short working folder such as `D:\pagani-run` leaves room for subject names and suffixes. |
 | *no usable NVIDIA GPU found* | install the current NVIDIA driver; the GPU tools require a CUDA 12 compatible driver |
 | *… and the mask (…) have different dimensions* | resample the mask to the functional images |
 | *unsupported NIfTI datatype*, *.hdr/.img pair*, *NIfTI-2 file* | convert the image to a single float32 or int16 NIfTI-1 `.nii` or `.nii.gz` file (e.g. with SPM, FSL or nibabel) |
