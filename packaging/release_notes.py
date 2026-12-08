@@ -1,14 +1,22 @@
 """Write the GitHub release notes of a version from CHANGELOG.md.
 
-    python packaging/release_notes.py 2.1.0 notes.md
+    python packaging/release_notes.py v2.1.0 notes.md
 """
 import sys
 from pathlib import Path
 
-version = sys.argv[1].lstrip("v")
+tag = sys.argv[1]
+if not tag.startswith("v"):
+    tag = "v" + tag
+version = tag[1:]
 text = (Path(__file__).resolve().parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
 sections = text.split("\n## ")
-body = next((s.split("\n", 1)[1] for s in sections[1:] if s.startswith(version)), "")
+body = ""
+for section in sections[1:]:
+    heading, _, content = section.partition("\n")
+    if heading.split()[:1] == [version]:
+        body = content
+        break
 if not body:
     sys.exit(f"version {version} not found in CHANGELOG.md")
 out = f"""**PAGANI Toolkit {version}**
@@ -21,5 +29,6 @@ User guide: `docs/USER_GUIDE.md` in the package; 中文说明见 `README_zh.md`.
 Validation and comparison with PAGANI 2.0: `docs/VALIDATION_REPORT.md`.
 
 """
-out += body.strip().replace("](docs/", "](https://github.com/mingruixia/PAGANI-toolkit/blob/master/docs/") + "\n"
+docs_url = f"https://github.com/mingruixia/PAGANI-toolkit/blob/{tag}/docs/"
+out += body.strip().replace("](docs/", f"]({docs_url}") + "\n"
 Path(sys.argv[2]).write_text(out, encoding="utf-8")

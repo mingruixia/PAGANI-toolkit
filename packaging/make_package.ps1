@@ -1,13 +1,27 @@
 # Assemble the portable Windows package from a CMake build directory.
 param(
     [string]$BuildDir = "build",
-    [string]$OutDir = "dist"
+    [string]$OutDir = "dist",
+    [string]$Suffix = $env:PAGANI_PACKAGE_SUFFIX
 )
 $ErrorActionPreference = "Stop"
 $version = (Select-String -Path "CMakeLists.txt" -Pattern 'project\(PAGANI_Toolkit VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-$name = "PAGANI-Toolkit-$version-win64"
+if ($Suffix -and $Suffix -cnotmatch '^[A-Za-z0-9][A-Za-z0-9.-]*\z') {
+    throw "Invalid package suffix: $Suffix"
+}
+$label = if ($Suffix) { "$version-$Suffix" } else { $version }
+$name = "PAGANI-Toolkit-$label-win64"
 $stage = Join-Path $OutDir $name
-if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+if (Test-Path -LiteralPath $stage) {
+    $existingStage = Get-Item -LiteralPath $stage -Force
+    $resolvedOutput = (Resolve-Path -LiteralPath $OutDir).ProviderPath
+    $expectedStage = Join-Path $resolvedOutput $name
+    if ($existingStage.FullName -ne $expectedStage -or
+        ($existingStage.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Refusing to remove unexpected staging path: $stage"
+    }
+    Remove-Item -LiteralPath $existingStage.FullName -Recurse -Force
+}
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item -Recurse (Join-Path $BuildDir "package\*") $stage
@@ -28,6 +42,12 @@ Copy-Item README.md, README_zh.md, CHANGELOG.md, LICENSE -Destination $stage -Er
 $docs = Join-Path $stage "docs"
 New-Item -ItemType Directory -Force -Path $docs | Out-Null
 Copy-Item docs\USER_GUIDE*.md, docs\VALIDATION.md, docs\VALIDATION_REPORT.md -Destination $docs -ErrorAction SilentlyContinue
+Copy-Item -Recurse -LiteralPath docs\validation -Destination $docs
+Copy-Item -LiteralPath docs\GLOBAL_EFFICIENCY_SPARSE_LP.md, docs\M9_WEIGHTED_BETWEENNESS_GPU.md,
+    docs\M10_BCT_VALIDATION.md, docs\M10_GUI_VALIDATION.md, docs\M11_RELEASE_REALDATA_VALIDATION.md -Destination $docs
+$fixtures = Join-Path $stage "tests\fixtures"
+New-Item -ItemType Directory -Force -Path $fixtures | Out-Null
+Copy-Item tests\fixtures\bct_weighted_local_efficiency.json, tests\fixtures\bct_assortativity_rich_club.json -Destination $fixtures
 Copy-Item legacy\doc\PAGANI_manuscript_revised.pdf -Destination $docs -ErrorAction SilentlyContinue
 
 $zip = Join-Path $OutDir "$name.zip"

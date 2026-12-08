@@ -53,7 +53,11 @@ jobs:
           ctest --test-dir build --output-on-failure
       - name: Package
         shell: bash
-        run: ./packaging/make_package.sh build dist
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+-(.+)$ ]]; then
+            export PAGANI_PACKAGE_SUFFIX="${BASH_REMATCH[1]}"
+          fi
+          ./packaging/make_package.sh build dist
       - uses: actions/upload-artifact@v7
         with:
           name: PAGANI-linux-x64
@@ -119,7 +123,11 @@ jobs:
           }
       - name: Package
         shell: pwsh
-        run: ./packaging/make_package.ps1 -BuildDir build -OutDir dist
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v[0-9]+\.[0-9]+\.[0-9]+-(.+)$') {
+            $env:PAGANI_PACKAGE_SUFFIX = $Matches[1]
+          }
+          ./packaging/make_package.ps1 -BuildDir build -OutDir dist
       - uses: actions/upload-artifact@v7
         with:
           name: PAGANI-windows-x64
@@ -145,7 +153,7 @@ jobs:
           gh release create dev-build dist/*.zip dist/*.tar.gz --prerelease --target "$GITHUB_SHA"             --title "Development build" --notes "Automatic build of the develop branch ($GITHUB_SHA). For testing only."
       - name: Release notes
         if: startsWith(github.ref, 'refs/tags/v')
-        run: python3 packaging/release_notes.py ${{ github.ref_name }} dist/RELEASE_NOTES.md
+        run: python3 packaging/release_notes.py "$GITHUB_REF_NAME" dist/RELEASE_NOTES.md
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3

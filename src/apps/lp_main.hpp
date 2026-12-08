@@ -7,6 +7,9 @@
 //          <network>_global_efficiency.txt
 #pragma once
 
+#ifdef _WIN32
+#include <filesystem>
+#endif
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -16,6 +19,24 @@
 #include "pagani/random_network.hpp"
 
 namespace pagani {
+
+inline void finish_lp_output(std::ofstream& output, const std::string& path) {
+    output.close();
+    if (output) return;
+    std::string message = "cannot write " + path;
+#ifdef _WIN32
+    std::error_code error;
+    auto full_path = std::filesystem::path(path);
+    if (full_path.is_relative()) {
+        const auto cwd = std::filesystem::current_path(error);
+        if (!error) full_path = cwd / full_path;
+    }
+    // The narrow Windows file APIs also count explicit relative path components.
+    if (full_path.native().size() >= 260)
+        message += " (Windows legacy path limit may apply. Try a shorter working directory.)";
+#endif
+    throw Error(message);
+}
 
 using EfficiencyFn = std::function<EfficiencyResult(const Csr&)>;
 
@@ -48,8 +69,7 @@ inline int lp_main(const char* tool, int argc, char** argv, const EfficiencyFn& 
                 std::ofstream out(out_path);
                 out << std::setprecision(std::numeric_limits<double>::max_digits10)
                     << r.global_efficiency << '\n';
-                out.close();
-                if (!out) throw Error("cannot write " + out_path);
+                finish_lp_output(out, out_path);
             }
             if (want_n) write_nm(stem + "_eff.nm", r.nodal);
 
@@ -60,19 +80,21 @@ inline int lp_main(const char* tool, int argc, char** argv, const EfficiencyFn& 
                                         [&](int, const Csr& rg) { rand_lp.push_back(compute(rg).lp); });
             }
             if (want_g) {
-                std::ofstream o(stem + "_Lp.txt");
+                const auto out_path = stem + "_Lp.txt";
+                std::ofstream o(out_path);
                 o << fmt6(r.lp) << "\n";
                 for (double v : rand_lp) o << fmt6(v) << "\n";
-                if (!o) throw Error("cannot write " + stem + "_Lp.txt");
+                finish_lp_output(o, out_path);
             }
             if (want_l) {
                 double mean = 0;
                 for (double v : rand_lp) mean += v;
                 mean /= rand_lp.size();
                 double lambda = r.lp / mean;
-                std::ofstream o(stem + "_lambda.txt");
+                const auto out_path = stem + "_lambda.txt";
+                std::ofstream o(out_path);
                 o << fmt6(lambda) << "\n";
-                if (!o) throw Error("cannot write " + stem + "_lambda.txt");
+                finish_lp_output(o, out_path);
                 std::cout << "lambda = " << fmt6(lambda) << std::endl;
             }
         }

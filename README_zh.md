@@ -24,7 +24,7 @@ Linux 服务器/集群请下载 `PAGANI-Toolkit-<版本>-linux-x64.tar.gz`：与
 bash /opt/PAGANI/example_pipeline.sh /data/study/bold /data/study/grey.nii.gz
 ```
 
-汇总表为 `/data/study/bold/unweighted-summary.tsv`。默认计算 Lp 和 Cp。需要填齐十列时，在脚本名后加 `--full`，例如 `bash /opt/PAGANI/example_pipeline.sh --full /data/study/bold /data/study/grey.nii.gz`。完整模式在同一次最短路径计算中输出全局效率，并计算观测网络的平均局部效率和度同配系数。请配套使用支持输出标志 `e` 的 `CUBFW_Lp`。快速模式汇总目录中已有的指标文件，缺失值留空。已有结果也可用包内的 Python 3.6+ 脚本导出与 Windows 界面相同的十列 TSV 汇总，例如：
+汇总表为 `/data/study/bold/unweighted-summary.tsv`。默认计算 Lp 和 Cp。需要填齐十列时，在脚本名后加 `--full`，例如 `bash /opt/PAGANI/example_pipeline.sh --full /data/study/bold /data/study/grey.nii.gz`。完整模式在同一次最短路径计算中输出全局效率，并计算观测网络的平均局部效率和度同配系数。快速模式汇总目录中已有的指标文件，缺失值留空。已有结果也可用包内的 Python 3.6+ 脚本导出与 Windows 界面相同的十列 TSV 汇总，例如：
 
 ```sh
 python3 /opt/PAGANI/export_summary.py /data/study --type weighted /data/study/weighted-summary.tsv
@@ -43,7 +43,7 @@ python3 /opt/PAGANI/export_summary.py /data/study --type weighted /data/study/we
 
 ## 3.0 版说明
 
-3.0 新增无权和加权局部效率、加权介数（CPU 与 CUDA）、同配系数和富人俱乐部。GUI 与导出的批处理可使用同一个随机网络种子复跑。
+3.0 新增无权和加权局部效率、加权介数（CPU 与 CUDA）、同配系数和富人俱乐部。GUI 与导出的批处理可使用同一个随机网络种子复跑。最短路径工具用 `e` 标志直接输出全局效率。加权 CUDA 工具提供 `--sparse`，可减少大型稀疏网络的显存占用。Windows GUI 和 Linux 的 `export_summary.py` 均可导出相同格式的十列 TSV 汇总表。
 
 ## 2.3 版说明
 

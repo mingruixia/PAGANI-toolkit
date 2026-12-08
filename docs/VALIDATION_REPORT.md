@@ -2,10 +2,11 @@
 
 For 3.0, see the [metric and package validation summary](#7-pagani-30-metrics-and-packages).
 
-Date: 2026-10-17 · build: develop @ `ff0c91a` (the `dev-build` package of the
-CI) · computer: Windows 11 workstation with an NVIDIA GeForce RTX 3080 Ti
-(12 GB, driver 617.42). The computer was in normal use during the
-runs, so the run times below are indicative only.
+Sections 1–5 cover the 2.1–2.3 baseline. The 2.1/2.2 measurements begin with
+the October 17, 2026 development build at `ff0c91a` on Windows 11 with an
+NVIDIA GeForce RTX 3080 Ti (12 GB, driver 617.42). The workstation was in
+normal use during the runs, so the timings are indicative. Sections 6–7
+record the 3.0 validation and identify the builds used there.
 
 ## 1. Test suite on the GPU
 

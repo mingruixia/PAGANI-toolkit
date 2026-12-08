@@ -223,7 +223,10 @@ def benchmark(args):
         required = [constructor, tool]
         if args.cpu_reference:
             required.append(package / ("BFS_MulCPU" + EXE_SUFFIX))
-        missing = [path for path in required if not path.is_file() or not os.access(path, os.X_OK)]
+        # On Windows the paths already have an .exe suffix. The subprocess
+        # launch checks the executable format, while POSIX needs the execute bit.
+        missing = [path for path in required
+                   if not path.is_file() or (os.name != "nt" and not os.access(path, os.X_OK))]
         if tool not in missing:
             results["binary_sha256"] = hashlib.sha256(tool.read_bytes()).hexdigest()
         if missing:
@@ -266,12 +269,12 @@ def benchmark(args):
 
 
 if __name__ == "__main__":
-    ap=argparse.ArgumentParser(description=__doc__)
-    for name in ("session","package","output"):
-        ap.add_argument(name,type=Path)
-    ap.add_argument("--nodes",type=int,default=60000)
-    ap.add_argument("--degree",type=float,default=100)
-    ap.add_argument("--seed",type=int,default=20261201)
+    ap = argparse.ArgumentParser(description=__doc__)
+    for name in ("session", "package", "output"):
+        ap.add_argument(name, type=Path)
+    ap.add_argument("--nodes", type=int, default=60000)
+    ap.add_argument("--degree", type=float, default=100)
+    ap.add_argument("--seed", type=int, default=20261201)
     ap.add_argument("--cpu-reference", action="store_true", help="Also run full CPU Dijkstra after the GPU")
     ap.add_argument("--cpu-threads", type=int, default=32, help="CPU reference thread count")
     benchmark(ap.parse_args())

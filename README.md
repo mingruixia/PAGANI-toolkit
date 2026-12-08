@@ -21,7 +21,11 @@ series as edges, and computes global and nodal network metrics:
   NIfTI images.
 
 Version 3.0 adds nodal and mean local efficiency, weighted betweenness
-with CPU and CUDA backends, assortativity and rich-club analysis.
+with CPU and CUDA backends, assortativity and rich-club analysis. The path
+length tools export global efficiency directly with the `e` flag. The weighted
+CUDA tool offers `--sparse` to reduce device memory use on large sparse networks.
+Export the same ten-column TSV summary from the Windows GUI or with
+`export_summary.py` on Linux.
 
 A Qt GUI runs the whole pipeline; every step is also a command-line program for
 scripts and servers.
@@ -70,8 +74,8 @@ cmake --build build && ctest --test-dir build --output-on-failure
 packaging/make_package.sh build dist
 ```
 
-For a local release candidate, pass a suffix, for example
-`packaging/make_package.sh build dist rc.2`.
+For a local release candidate, use `-Suffix rc.2` with the Windows packaging
+script or run `packaging/make_package.sh build dist rc.2` on Linux.
 
 Options: `-DPAGANI_BUILD_CUDA=OFF` (CPU tools only, also on Linux/macOS),
 `-DPAGANI_BUILD_GUI=OFF`, `-DPAGANI_BUILD_TESTS=OFF`. The tests need Python
